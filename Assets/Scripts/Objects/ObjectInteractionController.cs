@@ -1,614 +1,728 @@
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
+/// <summary>
+/// Handles mouse interaction with repairable objects:
+/// hover highlighting, LMB dragging, RMB rotation, scroll-wheel depth control,
+/// double-click centering and automatic relocation of obstructing objects.
+///
+/// Requires ObjectHighlight on every interactable object's root.
+/// ZeroGravityObject is optional; objects without it remain fully interactable.
+/// </summary>
 public class ObjectInteractionController : MonoBehaviour {
     [Header("References")] [SerializeField]
     private Camera playerCamera;
 
     [SerializeField] private CursorController cursorController;
 
-    [Header("Interaction")] [SerializeField]
-    private float rotationSpeed = 0.3f;
-
-    [Header("Depth Movement")] [SerializeField]
-    private float depthSensitivity = 0.25f;
-
+    [Header("Dragging")] [SerializeField] private float depthSensitivity = 0.5f;
     [SerializeField] private float minDistance = 1.5f;
     [SerializeField] private float maxDistance = 8f;
+
+    [Header("Rotation")] [SerializeField] private float rotationSensitivity = 0.2f;
 
     [Header("Double Click")] [SerializeField]
     private float doubleClickInterval = 0.3f;
 
-    [SerializeField] private float centerMoveDuration = 0.4f;
-    [SerializeField] private float clickMovementThreshold = 10f;
+    [SerializeField] private float clickMovementThreshold = 8f;
 
-    [Header("Obstacle Management")] [SerializeField]
-    private float obstructionDetectionRadius = 1.5f;
-
-    [SerializeField] private float displacedObjectDistance = 4f;
+    [Header("Centering")] [SerializeField] private float centerMoveDuration = 0.35f;
+    [SerializeField] private float obstructionDetectionRadius = 1.5f;
+    [SerializeField] private float displacedObjectDistance = 3f;
     [SerializeField] private float placementPadding = 0.15f;
-    [SerializeField] private float viewportMargin = 0.12f;
-    [SerializeField] private int placementColumns = 4;
-    [SerializeField] private int placementRows = 3;
+    [SerializeField, Range(0f, 0.45f)] private float viewportMargin = 0.08f;
+    [SerializeField, Min(1)] private int placementColumns = 5;
+    [SerializeField, Min(1)] private int placementRows = 3;
 
-    private ObjectHighlight hoveredObject;
     private ObjectHighlight selectedObject;
-
-    private Vector2 screenOffset;
-    private float dragDistance;
+    private ObjectHighlight hoveredObject;
 
     private bool isDraggingObject;
+    private float dragDistance;
+    private Vector2 screenOffset;
+
+    private Vector2 leftPressPosition;
+    private ObjectHighlight leftPressedObject;
+    private bool leftPressWasClick;
+
+    private ObjectHighlight previousClickObject;
+    private float previousClickTime = -1f;
+
+    private bool isRotatingObject;
     private bool isCenteringObject;
+    private Coroutine centeringCoroutine;
 
-    private Vector3 centerStartPosition;
-    private Vector3 centerTargetPosition;
-    private float centerElapsed;
+    private readonly HashSet<ZeroGravityObject> grabbedPhysicsObjects =
+        new HashSet<ZeroGravityObject>();
 
-    private ObjectHighlight lastClickedObject;
-    private float lastClickTime = -1f;
+    private readonly List<DisplacementPlan> activeDisplacements =
+        new List<DisplacementPlan>();
 
-    private Vector2 clickStartPosition;
-    private bool isClickCandidate;
-
-    private readonly List<MoveAnimation> displacedObjects = new();
-
-    private class MoveAnimation {
-        public Transform target;
-        public Vector3 startPosition;
-        public Vector3 targetPosition;
+    private struct DisplacementPlan {
+        public ObjectHighlight Object;
+        public Vector3 StartPosition;
+        public Vector3 TargetPosition;
+        public Quaternion StartRotation;
     }
 
-    private class Placement {
-        public Vector3 position;
-        public float radius;
-    }
+    private void Awake() {
+        if (playerCamera == null)
+            playerCamera = Camera.main;
 
-    private void OnValidate() {
-        minDistance = Mathf.Max(0.01f, minDistance);
-        maxDistance = Mathf.Max(minDistance, maxDistance);
-
-        depthSensitivity = Mathf.Max(0f, depthSensitivity);
-        doubleClickInterval = Mathf.Max(0.05f, doubleClickInterval);
-        centerMoveDuration = Mathf.Max(0.01f, centerMoveDuration);
-        clickMovementThreshold = Mathf.Max(0f, clickMovementThreshold);
-
-        obstructionDetectionRadius = Mathf.Max(0.1f, obstructionDetectionRadius);
-        displacedObjectDistance = Mathf.Max(0.1f, displacedObjectDistance);
-        placementPadding = Mathf.Max(0f, placementPadding);
-        viewportMargin = Mathf.Clamp(viewportMargin, 0.01f, 0.4f);
-
-        placementColumns = Mathf.Max(2, placementColumns);
-        placementRows = Mathf.Max(2, placementRows);
+        if (cursorController == null)
+            cursorController = FindAnyObjectByType<CursorController>();
     }
 
     private void Update() {
         Mouse mouse = Mouse.current;
 
-        if (mouse == null || playerCamera == null ||
-            cursorController == null)
+        if (mouse == null || playerCamera == null) {
+            UpdateCursorInteractionState(mouse);
             return;
-
-        if (mouse.leftButton.wasPressedThisFrame)
-            TryBeginMovement(mouse);
-
-        if (isDraggingObject && mouse.leftButton.isPressed) {
-            TrackClickMovement(mouse);
-            AdjustDepth(mouse);
-            MoveObject();
         }
+
+        if (isCenteringObject) {
+            UpdateCursorInteractionState(mouse);
+            UpdatePhysicsGrabState(mouse);
+            return;
+        }
+
+        HandleMouseButtons(mouse);
+        HandleDragging(mouse);
+        HandleRotation(mouse);
+        UpdateHover(mouse);
+
+        UpdateCursorInteractionState(mouse);
+        UpdatePhysicsGrabState(mouse);
+    }
+
+    private void HandleMouseButtons(Mouse mouse) {
+        if (mouse.leftButton.wasPressedThisFrame)
+            BeginLeftInteraction(mouse);
 
         if (mouse.leftButton.wasReleasedThisFrame)
-            StopMovement();
+            EndLeftInteraction(mouse);
 
-        if (isCenteringObject)
-            UpdateCentering();
+        if (mouse.rightButton.wasPressedThisFrame)
+            BeginRightInteraction();
 
-        if (mouse.rightButton.wasPressedThisFrame && !isCenteringObject)
-            TrySelect();
-
-        if (mouse.rightButton.isPressed &&
-            selectedObject != null &&
-            !isCenteringObject) {
-            RotateObject(mouse);
-        }
-
-        UpdateHover();
-        UpdateHighlight(mouse);
-
-        cursorController.SetLeftInteraction(
-            isDraggingObject || isCenteringObject
-        );
+        if (mouse.rightButton.wasReleasedThisFrame)
+            isRotatingObject = false;
     }
 
-    // -------------------------
-    // Selection and double click
-    // -------------------------
+    private void BeginLeftInteraction(Mouse mouse) {
+        ObjectHighlight hitObject = GetObjectUnderPointer();
 
-    private void TryBeginMovement(Mouse mouse) {
-        if (isCenteringObject)
-            return;
-
-        ObjectHighlight target = GetObjectUnderMouse();
-
-        if (target == null) {
-            Deselect();
-            lastClickedObject = null;
+        // A click on empty space must not capture the cursor or start dragging.
+        if (hitObject == null) {
+            leftPressedObject = null;
+            leftPressWasClick = false;
             return;
         }
 
-        bool isDoubleClick =
-            target == lastClickedObject &&
-            Time.unscaledTime - lastClickTime <= doubleClickInterval;
-
-        selectedObject = target;
-
-        if (isDoubleClick) {
-            lastClickedObject = null;
-            isClickCandidate = false;
-
-            StartCentering();
-            return;
-        }
-
-        lastClickedObject = null;
+        SelectObject(hitObject);
 
         isDraggingObject = true;
-        isClickCandidate = true;
+        leftPressedObject = hitObject;
+        leftPressPosition = cursorController != null
+            ? cursorController.PointerPosition
+            : mouse.position.ReadValue();
+        leftPressWasClick = true;
 
-        clickStartPosition = mouse.position.ReadValue();
+        Vector2 pointerPosition = cursorController != null
+            ? cursorController.PointerPosition
+            : mouse.position.ReadValue();
 
-        BeginMovement();
-    }
+        Vector3 objectScreenPosition =
+            playerCamera.WorldToScreenPoint(selectedObject.transform.position);
 
-    private void TrackClickMovement(Mouse mouse) {
-        if (!isClickCandidate)
-            return;
+        screenOffset = (Vector2)objectScreenPosition - pointerPosition;
 
-        float movement = Vector2.Distance(
-            clickStartPosition,
-            mouse.position.ReadValue()
+        Ray ray = playerCamera.ScreenPointToRay(pointerPosition);
+        dragDistance = Vector3.Dot(
+            selectedObject.transform.position - playerCamera.transform.position,
+            ray.direction
         );
 
-        if (movement > clickMovementThreshold)
-            isClickCandidate = false;
+        dragDistance = Mathf.Clamp(dragDistance, minDistance, maxDistance);
     }
 
-    private void StopMovement() {
-        if (isDraggingObject &&
-            isClickCandidate &&
-            selectedObject != null) {
-            lastClickedObject = selectedObject;
-            lastClickTime = Time.unscaledTime;
-        }
-
+    private void EndLeftInteraction(Mouse mouse) {
+        bool wasDragging = isDraggingObject;
         isDraggingObject = false;
-        isClickCandidate = false;
 
-        cursorController.SetLeftInteraction(false);
-    }
-
-    private void TrySelect() {
-        ObjectHighlight target = GetObjectUnderMouse();
-
-        if (target == null) {
-            Deselect();
+        if (!wasDragging || leftPressedObject == null) {
+            leftPressedObject = null;
+            leftPressWasClick = false;
             return;
         }
 
-        selectedObject = target;
+        Vector2 releasePosition = cursorController != null
+            ? cursorController.PointerPosition
+            : mouse.position.ReadValue();
+
+        float pointerMovement =
+            Vector2.Distance(leftPressPosition, releasePosition);
+
+        bool isClick =
+            leftPressWasClick &&
+            pointerMovement <= clickMovementThreshold;
+
+        if (isClick)
+            ProcessClick(leftPressedObject);
+
+        leftPressedObject = null;
+        leftPressWasClick = false;
     }
 
-    private void Deselect() {
-        selectedObject = null;
-        isDraggingObject = false;
-        isCenteringObject = false;
+    private void BeginRightInteraction() {
+        ObjectHighlight hitObject = GetObjectUnderPointer();
 
-        displacedObjects.Clear();
-
-        cursorController.SetLeftInteraction(false);
-    }
-
-    // -------------------------
-    // Centering and obstacles
-    // -------------------------
-
-    private void StartCentering() {
-        centerStartPosition = selectedObject.transform.position;
-
-        centerTargetPosition =
-            playerCamera.transform.position +
-            playerCamera.transform.forward * minDistance;
-
-        if (!TryPlanDisplacements()) {
-            Debug.LogWarning(
-                "[ObjectInteraction] Cannot find enough free positions " +
-                "for nearby objects. Centering cancelled."
-            );
-
+        if (hitObject == null) {
+            isRotatingObject = false;
             return;
         }
 
-        isDraggingObject = false;
-        isCenteringObject = true;
-        centerElapsed = 0f;
+        SelectObject(hitObject);
+        isRotatingObject = true;
     }
 
-    private bool TryPlanDisplacements() {
-        displacedObjects.Clear();
+    private void ProcessClick(ObjectHighlight clickedObject) {
+        float now = Time.unscaledTime;
 
-        Collider[] nearbyColliders = Physics.OverlapSphere(
-            centerTargetPosition,
-            obstructionDetectionRadius
-        );
+        bool isDoubleClick =
+            previousClickObject == clickedObject &&
+            previousClickTime >= 0f &&
+            now - previousClickTime <= doubleClickInterval;
 
-        HashSet<ObjectHighlight> blockers = new();
-
-        foreach (Collider col in nearbyColliders) {
-            ObjectHighlight candidate =
-                col.GetComponentInParent<ObjectHighlight>();
-
-            if (candidate == null || candidate == selectedObject)
-                continue;
-
-            blockers.Add(candidate);
+        if (isDoubleClick) {
+            previousClickObject = null;
+            previousClickTime = -1f;
+            StartCentering(clickedObject);
         }
-
-        if (blockers.Count == 0)
-            return true;
-
-        List<ObjectHighlight> blockerList =
-            new(blockers);
-
-        List<Placement> reservedPlacements = new();
-
-        float placementDepth = Mathf.Clamp(
-            displacedObjectDistance,
-            playerCamera.nearClipPlane + 0.1f,
-            playerCamera.farClipPlane - 0.1f
-        );
-
-        foreach (ObjectHighlight blocker in blockerList) {
-            float objectRadius = GetObjectRadius(blocker);
-
-            if (!TryFindFreePosition(
-                    blocker,
-                    objectRadius,
-                    blockers,
-                    reservedPlacements,
-                    placementDepth,
-                    out Vector3 destination)) {
-                displacedObjects.Clear();
-                return false;
-            }
-
-            reservedPlacements.Add(new Placement {
-                position = destination,
-                radius = objectRadius
-            });
-
-            displacedObjects.Add(new MoveAnimation {
-                target = blocker.transform,
-                startPosition = blocker.transform.position,
-                targetPosition = destination
-            });
-        }
-
-        return true;
-    }
-
-    private bool TryFindFreePosition(
-        ObjectHighlight blocker,
-        float objectRadius,
-        HashSet<ObjectHighlight> blockers,
-        List<Placement> reservedPlacements,
-        float depth,
-        out Vector3 result) {
-        result = Vector3.zero;
-
-        Vector3 currentScreenPosition =
-            playerCamera.WorldToScreenPoint(
-                blocker.transform.position
-            );
-
-        float bestScore = float.MaxValue;
-        bool found = false;
-
-        for (int row = 0; row < placementRows; row++) {
-            for (int column = 0; column < placementColumns; column++) {
-                float x = Mathf.Lerp(
-                    viewportMargin,
-                    1f - viewportMargin,
-                    (float)column / (placementColumns - 1)
-                );
-
-                float y = Mathf.Lerp(
-                    viewportMargin,
-                    1f - viewportMargin,
-                    (float)row / (placementRows - 1)
-                );
-
-                // Leave the central working area free.
-                if (Mathf.Abs(x - 0.5f) < 0.12f &&
-                    Mathf.Abs(y - 0.5f) < 0.18f)
-                    continue;
-
-                Vector3 screenPoint = new Vector3(
-                    x * playerCamera.pixelWidth,
-                    y * playerCamera.pixelHeight,
-                    depth
-                );
-
-                Vector3 candidatePosition =
-                    playerCamera.ScreenToWorldPoint(screenPoint);
-
-                if (!IsPositionFree(
-                        candidatePosition,
-                        objectRadius,
-                        blockers,
-                        reservedPlacements))
-                    continue;
-
-                float score = Vector3.SqrMagnitude(
-                    candidatePosition - blocker.transform.position
-                );
-
-                if (score >= bestScore)
-                    continue;
-
-                bestScore = score;
-                result = candidatePosition;
-                found = true;
-            }
-        }
-
-        return found;
-    }
-
-    private bool IsPositionFree(
-        Vector3 position,
-        float radius,
-        HashSet<ObjectHighlight> blockers,
-        List<Placement> reservedPlacements) {
-        Collider[] overlaps = Physics.OverlapSphere(
-            position,
-            radius + placementPadding
-        );
-
-        foreach (Collider col in overlaps) {
-            ObjectHighlight owner =
-                col.GetComponentInParent<ObjectHighlight>();
-
-            // These objects are going to move away.
-            if (owner == selectedObject || blockers.Contains(owner))
-                continue;
-
-            // Any other collider occupies this position.
-            return false;
-        }
-
-        // Reserve space for objects already assigned a destination.
-        foreach (Placement placement in reservedPlacements) {
-            float requiredDistance =
-                radius + placement.radius + placementPadding;
-
-            if (Vector3.Distance(position, placement.position) <
-                requiredDistance)
-                return false;
-        }
-
-        // Keep the selected object away from the new position.
-        float selectedRadius = GetObjectRadius(selectedObject);
-
-        float selectedClearance =
-            radius + selectedRadius + placementPadding;
-
-        if (Vector3.Distance(position, centerTargetPosition) <
-            selectedClearance)
-            return false;
-
-        return true;
-    }
-
-    private float GetObjectRadius(ObjectHighlight obj) {
-        Collider[] colliders =
-            obj.GetComponentsInChildren<Collider>();
-
-        float radius = 0.25f;
-
-        foreach (Collider col in colliders) {
-            radius = Mathf.Max(
-                radius,
-                col.bounds.extents.magnitude
-            );
-        }
-
-        return radius;
-    }
-
-    private void UpdateCentering() {
-        if (selectedObject == null) {
-            isCenteringObject = false;
-            displacedObjects.Clear();
-            return;
-        }
-
-        centerElapsed += Time.unscaledDeltaTime;
-
-        float t = Mathf.Clamp01(
-            centerElapsed / centerMoveDuration
-        );
-
-        float smoothT = Mathf.SmoothStep(0f, 1f, t);
-
-        selectedObject.transform.position = Vector3.Lerp(
-            centerStartPosition,
-            centerTargetPosition,
-            smoothT
-        );
-
-        foreach (MoveAnimation animation in displacedObjects) {
-            if (animation.target == null)
-                continue;
-
-            animation.target.position = Vector3.Lerp(
-                animation.startPosition,
-                animation.targetPosition,
-                smoothT
-            );
-        }
-
-        if (t >= 1f) {
-            selectedObject.transform.position = centerTargetPosition;
-
-            foreach (MoveAnimation animation in displacedObjects) {
-                if (animation.target != null)
-                    animation.target.position = animation.targetPosition;
-            }
-
-            displacedObjects.Clear();
-            isCenteringObject = false;
+        else {
+            previousClickObject = clickedObject;
+            previousClickTime = now;
         }
     }
 
-    // -------------------------
-    // Hover and highlighting
-    // -------------------------
-
-    private void UpdateHover() {
-        ObjectHighlight target = GetObjectUnderMouse();
-
-        if (hoveredObject == target)
+    private void HandleDragging(Mouse mouse) {
+        if (!isDraggingObject || selectedObject == null ||
+            !mouse.leftButton.isPressed)
             return;
 
-        if (hoveredObject != null)
-            hoveredObject.SetHighlighted(false);
+        Vector2 pointerPosition = cursorController != null
+            ? cursorController.PointerPosition
+            : mouse.position.ReadValue();
 
-        hoveredObject = target;
+        Vector2 scroll = mouse.scroll.ReadValue();
+
+        if (Mathf.Abs(scroll.y) > 0.01f) {
+            dragDistance -= Mathf.Sign(scroll.y) * depthSensitivity;
+            dragDistance = Mathf.Clamp(dragDistance, minDistance, maxDistance);
+        }
+
+        // Keep the depth inside the configured limits even if values were
+        // changed in the Inspector while the object is being dragged.
+        dragDistance = Mathf.Clamp(dragDistance, minDistance, maxDistance);
+
+        Vector2 screenPosition = pointerPosition + screenOffset;
+        Ray ray = playerCamera.ScreenPointToRay(screenPosition);
+
+        selectedObject.transform.position =
+            playerCamera.transform.position + ray.direction * dragDistance;
     }
 
-    private void UpdateHighlight(Mouse mouse) {
-        bool isInteracting =
+    private void HandleRotation(Mouse mouse) {
+        if (!isRotatingObject || selectedObject == null ||
+            !mouse.rightButton.isPressed)
+            return;
+
+        Vector2 delta = mouse.delta.ReadValue();
+
+        Transform cameraTransform = playerCamera.transform;
+
+        Quaternion yaw = Quaternion.AngleAxis(
+            delta.x * rotationSensitivity,
+            cameraTransform.up
+        );
+
+        Quaternion pitch = Quaternion.AngleAxis(
+            -delta.y * rotationSensitivity,
+            cameraTransform.right
+        );
+
+        selectedObject.transform.rotation =
+            yaw * pitch * selectedObject.transform.rotation;
+    }
+
+    private void UpdateHover(Mouse mouse) {
+        bool anyMouseButtonPressed =
             mouse.leftButton.isPressed ||
             mouse.rightButton.isPressed ||
-            mouse.middleButton.isPressed ||
-            isCenteringObject;
+            mouse.middleButton.isPressed;
 
-        if (hoveredObject != null)
-            hoveredObject.SetHighlighted(!isInteracting);
+        if (anyMouseButtonPressed || isCenteringObject) {
+            SetHoveredObject(null);
+            return;
+        }
+
+        SetHoveredObject(GetObjectUnderPointer());
     }
 
-    private ObjectHighlight GetObjectUnderMouse() {
-        Ray ray = playerCamera.ScreenPointToRay(
-            cursorController.PointerPosition
-        );
+    private ObjectHighlight GetObjectUnderPointer() {
+        Vector2 pointerPosition = cursorController != null
+            ? cursorController.PointerPosition
+            : Mouse.current != null
+                ? Mouse.current.position.ReadValue()
+                : Vector2.zero;
 
-        if (!Physics.Raycast(
-                ray,
-                out RaycastHit hit,
-                Mathf.Infinity))
+        Ray ray = playerCamera.ScreenPointToRay(pointerPosition);
+
+        if (!Physics.Raycast(ray, out RaycastHit hit, Mathf.Infinity))
             return null;
 
         return hit.collider.GetComponentInParent<ObjectHighlight>();
     }
 
-    // -------------------------
-    // Normal movement
-    // -------------------------
-
-    private void BeginMovement() {
-        Vector3 objectPosition = selectedObject.transform.position;
-
-        Vector3 screenPosition =
-            playerCamera.WorldToScreenPoint(objectPosition);
-
-        screenOffset = new Vector2(
-            screenPosition.x,
-            screenPosition.y
-        ) - cursorController.PointerPosition;
-
-        dragDistance = Vector3.Distance(
-            playerCamera.transform.position,
-            objectPosition
-        );
-
-        dragDistance = Mathf.Clamp(
-            dragDistance,
-            minDistance,
-            maxDistance
-        );
+    private void SelectObject(ObjectHighlight obj) {
+        selectedObject = obj;
     }
 
-    private void AdjustDepth(Mouse mouse) {
-        float scroll = mouse.scroll.ReadValue().y;
-
-        if (Mathf.Approximately(scroll, 0f))
+    private void SetHoveredObject(ObjectHighlight obj) {
+        if (hoveredObject == obj)
             return;
-
-        dragDistance -= Mathf.Sign(scroll) * depthSensitivity;
-
-        dragDistance = Mathf.Clamp(
-            dragDistance,
-            minDistance,
-            maxDistance
-        );
-    }
-
-    private void MoveObject() {
-        dragDistance = Mathf.Clamp(
-            dragDistance,
-            minDistance,
-            maxDistance
-        );
-
-        Vector2 screenPosition =
-            cursorController.PointerPosition + screenOffset;
-
-        Ray ray = playerCamera.ScreenPointToRay(screenPosition);
-
-        selectedObject.transform.position =
-            playerCamera.transform.position +
-            ray.direction * dragDistance;
-    }
-
-    private void RotateObject(Mouse mouse) {
-        Vector2 delta = mouse.delta.ReadValue();
-
-        Transform target = selectedObject.transform;
-
-        Quaternion horizontalRotation = Quaternion.AngleAxis(
-            delta.x * rotationSpeed,
-            playerCamera.transform.up
-        );
-
-        Quaternion verticalRotation = Quaternion.AngleAxis(
-            -delta.y * rotationSpeed,
-            playerCamera.transform.right
-        );
-
-        target.rotation =
-            horizontalRotation *
-            verticalRotation *
-            target.rotation;
-    }
-
-    // -------------------------
-    // Cleanup
-    // -------------------------
-
-    private void OnDisable() {
-        isDraggingObject = false;
-        isCenteringObject = false;
-
-        displacedObjects.Clear();
-
-        if (cursorController != null)
-            cursorController.SetLeftInteraction(false);
 
         if (hoveredObject != null)
             hoveredObject.SetHighlighted(false);
 
-        hoveredObject = null;
-        selectedObject = null;
+        hoveredObject = obj;
+
+        if (hoveredObject != null)
+            hoveredObject.SetHighlighted(true);
+    }
+
+    private void UpdateCursorInteractionState(Mouse mouse) {
+        if (cursorController == null)
+            return;
+
+        bool leftInteraction =
+            isCenteringObject ||
+            (mouse != null &&
+             isDraggingObject &&
+             mouse.leftButton.isPressed);
+
+        cursorController.SetLeftInteraction(leftInteraction);
+    }
+
+    private void UpdatePhysicsGrabState(Mouse mouse) {
+        bool shouldGrabSelected =
+            isCenteringObject ||
+            (mouse != null &&
+             isDraggingObject &&
+             mouse.leftButton.isPressed) ||
+            (mouse != null &&
+             mouse.rightButton.isPressed &&
+             selectedObject != null);
+
+        if (shouldGrabSelected && selectedObject != null)
+            GrabPhysicsObject(selectedObject);
+
+        // Release stale selections, but keep objects participating in the
+        // current centering animation grabbed until that animation completes.
+        if (grabbedPhysicsObjects.Count > 0) {
+            ZeroGravityObject selectedPhysics = shouldGrabSelected && selectedObject != null
+                ? selectedObject.GetComponent<ZeroGravityObject>()
+                : null;
+
+            List<ZeroGravityObject> toRelease =
+                new List<ZeroGravityObject>(grabbedPhysicsObjects);
+
+            foreach (ZeroGravityObject physicsObject in toRelease) {
+                if (physicsObject == null) {
+                    grabbedPhysicsObjects.Remove(physicsObject);
+                    continue;
+                }
+
+                if (physicsObject == selectedPhysics ||
+                    IsObjectInActiveDisplacements(physicsObject))
+                    continue;
+
+                ReleasePhysicsObject(physicsObject);
+            }
+        }
+    }
+
+    private bool IsObjectInActiveDisplacements(ZeroGravityObject physicsObject) {
+        for (int i = 0; i < activeDisplacements.Count; i++) {
+            if (activeDisplacements[i].Object == null)
+                continue;
+
+            if (activeDisplacements[i].Object.GetComponent<ZeroGravityObject>() ==
+                physicsObject)
+                return true;
+        }
+
+        return false;
+    }
+
+    private void GrabPhysicsObject(ObjectHighlight obj) {
+        if (obj == null)
+            return;
+
+        ZeroGravityObject physicsObject =
+            obj.GetComponent<ZeroGravityObject>();
+
+        if (physicsObject == null || grabbedPhysicsObjects.Contains(physicsObject))
+            return;
+
+        physicsObject.ResetAngularVelocity();
+        physicsObject.SetGrabbed(true);
+
+        grabbedPhysicsObjects.Add(physicsObject);
+    }
+
+    private void ReleasePhysicsObject(ZeroGravityObject physicsObject) {
+        if (physicsObject == null)
+            return;
+
+        if (grabbedPhysicsObjects.Remove(physicsObject))
+            physicsObject.SetGrabbed(false);
+    }
+
+    private void StartCentering(ObjectHighlight obj) {
+        if (obj == null || isCenteringObject)
+            return;
+
+        selectedObject = obj;
+        isCenteringObject = true;
+        isDraggingObject = false;
+        isRotatingObject = false;
+
+        if (centeringCoroutine != null)
+            StopCoroutine(centeringCoroutine);
+
+        centeringCoroutine = StartCoroutine(CenterObjectRoutine(obj));
+    }
+
+    private IEnumerator CenterObjectRoutine(ObjectHighlight obj) {
+        if (obj == null) {
+            FinishCentering();
+            yield break;
+        }
+
+        GrabPhysicsObject(obj);
+
+        Vector3 targetPosition =
+            playerCamera.transform.position +
+            playerCamera.transform.forward * minDistance;
+
+        if (!TryPlanDisplacements(obj, targetPosition, out List<DisplacementPlan> plans)) {
+            FinishCentering();
+            yield break;
+        }
+
+        activeDisplacements.Clear();
+        activeDisplacements.AddRange(plans);
+
+        foreach (DisplacementPlan plan in activeDisplacements)
+            GrabPhysicsObject(plan.Object);
+
+        Vector3 objectStartPosition = obj.transform.position;
+        Quaternion objectStartRotation = obj.transform.rotation;
+
+        float duration = Mathf.Max(0.01f, centerMoveDuration);
+        float elapsed = 0f;
+
+        while (elapsed < duration) {
+            if (obj == null)
+                break;
+
+            elapsed += Time.deltaTime;
+            float t = Mathf.Clamp01(elapsed / duration);
+            float smoothT = Mathf.SmoothStep(0f, 1f, t);
+
+            obj.transform.position =
+                Vector3.Lerp(objectStartPosition, targetPosition, smoothT);
+
+            obj.transform.rotation =
+                Quaternion.Slerp(objectStartRotation, objectStartRotation, smoothT);
+
+            for (int i = 0; i < activeDisplacements.Count; i++) {
+                DisplacementPlan plan = activeDisplacements[i];
+
+                if (plan.Object == null)
+                    continue;
+
+                plan.Object.transform.position =
+                    Vector3.Lerp(plan.StartPosition, plan.TargetPosition, smoothT);
+
+                plan.Object.transform.rotation = plan.StartRotation;
+            }
+
+            yield return null;
+        }
+
+        if (obj != null)
+            obj.transform.position = targetPosition;
+
+        for (int i = 0; i < activeDisplacements.Count; i++) {
+            DisplacementPlan plan = activeDisplacements[i];
+
+            if (plan.Object != null)
+                plan.Object.transform.position = plan.TargetPosition;
+        }
+
+        FinishCentering();
+    }
+
+    private bool TryPlanDisplacements(
+        ObjectHighlight centeredObject,
+        Vector3 targetPosition,
+        out List<DisplacementPlan> plans) {
+        plans = new List<DisplacementPlan>();
+
+        Collider[] overlaps = Physics.OverlapSphere(
+            targetPosition,
+            obstructionDetectionRadius
+        );
+
+        List<ObjectHighlight> blockers = new List<ObjectHighlight>();
+
+        foreach (Collider overlap in overlaps) {
+            if (overlap == null)
+                continue;
+
+            ObjectHighlight blocker =
+                overlap.GetComponentInParent<ObjectHighlight>();
+
+            if (blocker == null ||
+                blocker == centeredObject ||
+                blockers.Contains(blocker))
+                continue;
+
+            blockers.Add(blocker);
+        }
+
+        if (blockers.Count == 0)
+            return true;
+
+        List<Bounds> reservedBounds = new List<Bounds>();
+
+        foreach (ObjectHighlight blocker in blockers) {
+            if (blocker == null)
+                continue;
+
+            float radius = GetObjectRadius(blocker);
+            if (!TryFindFreePosition(
+                    blocker,
+                    targetPosition,
+                    radius,
+                    reservedBounds,
+                    out Vector3 freePosition)) {
+                plans.Clear();
+                return false;
+            }
+
+            Bounds reservation = new Bounds(freePosition, Vector3.one * radius * 2f);
+            reservedBounds.Add(reservation);
+
+            plans.Add(new DisplacementPlan {
+                Object = blocker,
+                StartPosition = blocker.transform.position,
+                TargetPosition = freePosition,
+                StartRotation = blocker.transform.rotation
+            });
+        }
+
+        return true;
+    }
+
+    private float GetObjectRadius(ObjectHighlight obj) {
+        Collider[] colliders = obj.GetComponentsInChildren<Collider>();
+
+        if (colliders.Length == 0)
+            return 0.5f;
+
+        Bounds bounds = colliders[0].bounds;
+
+        for (int i = 1; i < colliders.Length; i++)
+            bounds.Encapsulate(colliders[i].bounds);
+
+        return Mathf.Max(0.2f, bounds.extents.magnitude);
+    }
+
+    private bool TryFindFreePosition(
+        ObjectHighlight movingObject,
+        Vector3 centerPosition,
+        float objectRadius,
+        List<Bounds> reservedBounds,
+        out Vector3 freePosition) {
+        freePosition = Vector3.zero;
+
+        int columns = Mathf.Max(1, placementColumns);
+        int rows = Mathf.Max(1, placementRows);
+
+        for (int ring = 0; ring < 2; ring++) {
+            for (int y = 0; y < rows; y++) {
+                for (int x = 0; x < columns; x++) {
+                    float normalizedX = columns == 1
+                        ? 0.5f
+                        : (float)x / (columns - 1);
+
+                    float normalizedY = rows == 1
+                        ? 0.5f
+                        : (float)y / (rows - 1);
+
+                    float screenX = Mathf.Lerp(
+                        Screen.width * viewportMargin,
+                        Screen.width * (1f - viewportMargin),
+                        normalizedX
+                    );
+
+                    float screenY = Mathf.Lerp(
+                        Screen.height * viewportMargin,
+                        Screen.height * (1f - viewportMargin),
+                        normalizedY
+                    );
+
+                    Ray ray = playerCamera.ScreenPointToRay(
+                        new Vector2(screenX, screenY)
+                    );
+
+                    float distance = Mathf.Max(
+                        displacedObjectDistance,
+                        minDistance + objectRadius * 2f
+                    );
+
+                    Vector3 candidate = ray.origin + ray.direction * distance;
+
+                    if (ring == 1)
+                        candidate += ray.direction * objectRadius;
+
+                    if (!IsPositionFree(
+                            movingObject,
+                            candidate,
+                            objectRadius,
+                            reservedBounds))
+                        continue;
+
+                    freePosition = candidate;
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private bool IsPositionFree(
+        ObjectHighlight movingObject,
+        Vector3 position,
+        float radius,
+        List<Bounds> reservedBounds) {
+        Collider[] overlaps = Physics.OverlapSphere(
+            position,
+            radius + placementPadding
+        );
+
+        foreach (Collider overlap in overlaps) {
+            if (overlap == null)
+                continue;
+
+            ObjectHighlight other =
+                overlap.GetComponentInParent<ObjectHighlight>();
+
+            if (other == null || other == movingObject)
+                continue;
+
+            // Objects that are themselves being relocated are allowed to
+            // overlap their old positions; their destination is reserved below.
+            bool isAnotherBlocker = false;
+
+            for (int i = 0; i < activeDisplacements.Count; i++) {
+                if (activeDisplacements[i].Object == other) {
+                    isAnotherBlocker = true;
+                    break;
+                }
+            }
+
+            if (!isAnotherBlocker)
+                return false;
+        }
+
+        Bounds candidateBounds =
+            new Bounds(position, Vector3.one * (radius + placementPadding) * 2f);
+
+        foreach (Bounds reserved in reservedBounds) {
+            if (candidateBounds.Intersects(reserved))
+                return false;
+        }
+
+        return true;
+    }
+
+    private void FinishCentering() {
+        isCenteringObject = false;
+        centeringCoroutine = null;
+
+        for (int i = 0; i < activeDisplacements.Count; i++) {
+            ObjectHighlight displacedObject = activeDisplacements[i].Object;
+
+            if (displacedObject != null)
+                ReleasePhysicsObject(
+                    displacedObject.GetComponent<ZeroGravityObject>()
+                );
+        }
+
+        activeDisplacements.Clear();
+
+        if (selectedObject != null)
+            ReleasePhysicsObject(selectedObject.GetComponent<ZeroGravityObject>());
+
+        UpdateCursorInteractionState(Mouse.current);
+    }
+
+    private void OnDisable() {
+        if (centeringCoroutine != null) {
+            StopCoroutine(centeringCoroutine);
+            centeringCoroutine = null;
+        }
+
+        isCenteringObject = false;
+        isDraggingObject = false;
+        isRotatingObject = false;
+        leftPressedObject = null;
+        leftPressWasClick = false;
+
+        SetHoveredObject(null);
+
+        foreach (ZeroGravityObject physicsObject in grabbedPhysicsObjects) {
+            if (physicsObject != null)
+                physicsObject.SetGrabbed(false);
+        }
+
+        grabbedPhysicsObjects.Clear();
+        activeDisplacements.Clear();
+
+        if (cursorController != null)
+            cursorController.SetLeftInteraction(false);
+    }
+
+    private void OnValidate() {
+        depthSensitivity = Mathf.Max(0.001f, depthSensitivity);
+        minDistance = Mathf.Max(0.01f, minDistance);
+        maxDistance = Mathf.Max(minDistance, maxDistance);
+        rotationSensitivity = Mathf.Max(0f, rotationSensitivity);
+        doubleClickInterval = Mathf.Max(0.05f, doubleClickInterval);
+        clickMovementThreshold = Mathf.Max(0f, clickMovementThreshold);
+        centerMoveDuration = Mathf.Max(0.01f, centerMoveDuration);
+        obstructionDetectionRadius = Mathf.Max(0.01f, obstructionDetectionRadius);
+        displacedObjectDistance = Mathf.Max(0.01f, displacedObjectDistance);
+        placementPadding = Mathf.Max(0f, placementPadding);
+        placementColumns = Mathf.Max(1, placementColumns);
+        placementRows = Mathf.Max(1, placementRows);
     }
 }
