@@ -5634,7 +5634,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 024e52f9304387c4fa714e653e964ae9, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::ObjectHighlight
-  highlightColor: {r: 1, g: 0.92156863, b: 0.015686275, a: 1}
+  highlightColor: {r: 1, g: 0.91764706, b: 0.53333336, a: 0.5882353}
 --- !u!114 &345725155
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -5744,7 +5744,32 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::CollisionAudioTrigger
   assemblySystem: {fileID: 0}
-  minImpactSpeed: 0.1
+  minImpactImpulse: 0
+  maxImpactImpulse: 5
+  impactVolumeCurve:
+    serializedVersion: 2
+    m_Curve:
+    - serializedVersion: 3
+      time: 0
+      value: 0.15
+      inSlope: 0
+      outSlope: 0.85
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    - serializedVersion: 3
+      time: 1
+      value: 1
+      inSlope: 0.85
+      outSlope: 0
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    m_PreInfinity: 2
+    m_PostInfinity: 2
+    m_RotationOrder: 4
 --- !u!114 &345725160
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -19302,7 +19327,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 024e52f9304387c4fa714e653e964ae9, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::ObjectHighlight
-  highlightColor: {r: 1, g: 0.92156863, b: 0.015686275, a: 1}
+  highlightColor: {r: 1, g: 0.91764706, b: 0.53333336, a: 0.5882353}
 --- !u!114 &1128574922
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -19412,7 +19437,32 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::CollisionAudioTrigger
   assemblySystem: {fileID: 0}
-  minImpactSpeed: 0.1
+  minImpactImpulse: 0
+  maxImpactImpulse: 5
+  impactVolumeCurve:
+    serializedVersion: 2
+    m_Curve:
+    - serializedVersion: 3
+      time: 0
+      value: 0.15
+      inSlope: 0
+      outSlope: 0.85
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    - serializedVersion: 3
+      time: 1
+      value: 1
+      inSlope: 0.85
+      outSlope: 0
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    m_PreInfinity: 2
+    m_PostInfinity: 2
+    m_RotationOrder: 4
 --- !u!114 &1128574927
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -21014,7 +21064,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 024e52f9304387c4fa714e653e964ae9, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::ObjectHighlight
-  highlightColor: {r: 1, g: 0.92156863, b: 0.015686275, a: 1}
+  highlightColor: {r: 1, g: 0.91764706, b: 0.53333336, a: 0.5882353}
 --- !u!114 &1216771775
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -21124,7 +21174,32 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::CollisionAudioTrigger
   assemblySystem: {fileID: 0}
-  minImpactSpeed: 0.1
+  minImpactImpulse: 0
+  maxImpactImpulse: 5
+  impactVolumeCurve:
+    serializedVersion: 2
+    m_Curve:
+    - serializedVersion: 3
+      time: 0
+      value: 0.15
+      inSlope: 0
+      outSlope: 0.85
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    - serializedVersion: 3
+      time: 1
+      value: 1
+      inSlope: 0.85
+      outSlope: 0
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    m_PreInfinity: 2
+    m_PostInfinity: 2
+    m_RotationOrder: 4
 --- !u!114 &1216771780
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -23706,7 +23781,7 @@ MonoBehaviour:
   cursorController: {fileID: 1267511115}
   minDistance: 1.8
   maxDistance: 50
-  scrollSensitivity: 0.5
+  scrollSensitivity: 0.2
   rotationSensitivity: 0.2
   enableReleaseInertia: 1
   linearInertiaMultiplier: 0.85
@@ -30195,7 +30270,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 024e52f9304387c4fa714e653e964ae9, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::ObjectHighlight
-  highlightColor: {r: 1, g: 0.92156863, b: 0.015686275, a: 1}
+  highlightColor: {r: 1, g: 0.9170494, b: 0.5330188, a: 0.5882353}
 --- !u!114 &1674193455
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -30305,7 +30380,32 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::CollisionAudioTrigger
   assemblySystem: {fileID: 0}
-  minImpactSpeed: 0.1
+  minImpactImpulse: 0
+  maxImpactImpulse: 5
+  impactVolumeCurve:
+    serializedVersion: 2
+    m_Curve:
+    - serializedVersion: 3
+      time: 0
+      value: 0.15
+      inSlope: 0
+      outSlope: 0.85
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    - serializedVersion: 3
+      time: 1
+      value: 1
+      inSlope: 0.85
+      outSlope: 0
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    m_PreInfinity: 2
+    m_PostInfinity: 2
+    m_RotationOrder: 4
 --- !u!114 &1674193460
 MonoBehaviour:
   m_ObjectHideFlags: 0

@@ -5,8 +5,13 @@ public sealed class CollisionAudioTrigger : MonoBehaviour {
     [Header("References")] [SerializeField]
     private AssemblySystem assemblySystem;
 
-    [Header("Collision")] [SerializeField, Min(0f)]
-    private float minImpactSpeed = 0.5f;
+    [Header("Collision Strength")] [SerializeField, Min(0f)]
+    private float minImpactImpulse = 0.1f;
+
+    [SerializeField, Min(0.01f)] private float maxImpactImpulse = 5f;
+
+    [SerializeField] private AnimationCurve impactVolumeCurve =
+        AnimationCurve.Linear(0f, 0.15f, 1f, 1f);
 
     private EventAudioPlayer audioPlayer;
     private AssemblyPart ownPart;
@@ -27,17 +32,23 @@ public sealed class CollisionAudioTrigger : MonoBehaviour {
     }
 
     private void OnCollisionEnter(Collision collision) {
+        float impactImpulse = collision.impulse.magnitude;
+
         Debug.Log(
             $"[CollisionAudio] Collision detected: '{name}' <-> " +
             $"'{collision.gameObject.name}', " +
+            $"Impulse={impactImpulse:F3}, " +
             $"RelativeVelocity={collision.relativeVelocity.magnitude:F2}",
             this);
 
         if (audioPlayer == null || assemblySystem == null || ownPart == null)
             return;
 
-        if (collision.relativeVelocity.magnitude < minImpactSpeed) {
-            Debug.Log("[CollisionAudio] Rejected: impact too weak.");
+        if (impactImpulse < minImpactImpulse) {
+            Debug.Log(
+                $"[CollisionAudio] Rejected: impact too weak " +
+                $"({impactImpulse:F3} < {minImpactImpulse:F3}).",
+                this);
             return;
         }
 
@@ -45,7 +56,7 @@ public sealed class CollisionAudioTrigger : MonoBehaviour {
             collision.gameObject.GetComponentInParent<AssemblyPart>();
 
         if (otherPart == null) {
-            Debug.Log("[CollisionAudio] Rejected: other object is not a satellite part.");
+            Debug.Log("[CollisionAudio] Rejected: other object is not a satellite part.", this);
             return;
         }
 
@@ -53,17 +64,30 @@ public sealed class CollisionAudioTrigger : MonoBehaviour {
         AssemblyGroup otherGroup = assemblySystem.GetGroup(otherPart);
 
         if (ownGroup == null || otherGroup == null) {
-            Debug.Log("[CollisionAudio] Rejected: assembly group not found.");
+            Debug.Log("[CollisionAudio] Rejected: assembly group not found.", this);
             return;
         }
 
         if (ownGroup == otherGroup) {
-            Debug.Log("[CollisionAudio] Rejected: same assembly group.");
+            Debug.Log("[CollisionAudio] Rejected: same assembly group.", this);
             return;
         }
 
-        Debug.Log("[CollisionAudio] Accepted! Playing sound.");
+        float safeMaxImpulse = Mathf.Max(
+            maxImpactImpulse, minImpactImpulse + 0.01f);
 
-        audioPlayer.PlayOneShot();
+        float normalizedImpact = Mathf.InverseLerp(
+            minImpactImpulse, safeMaxImpulse, impactImpulse);
+
+        float volumeMultiplier = Mathf.Clamp01(
+            impactVolumeCurve.Evaluate(normalizedImpact));
+
+        Debug.Log(
+            $"[CollisionAudio] Accepted. " +
+            $"NormalizedImpact={normalizedImpact:F2}, " +
+            $"VolumeMultiplier={volumeMultiplier:F2}.",
+            this);
+
+        audioPlayer.PlayOneShot(volumeMultiplier);
     }
 }
