@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
@@ -31,7 +32,29 @@ public class ObjectHighlight : MonoBehaviour {
         if (isHighlighted)
             ApplyHighlight(false);
 
-        renderers = GetComponentsInChildren<Renderer>(true);
+        Renderer[] foundRenderers = GetComponentsInChildren<Renderer>(true);
+
+        // Each AssemblyPart owns a separate highlight component. Exclude
+        // renderers belonging to nested AssemblyParts from this cache.
+        AssemblyPart ownerPart = GetComponent<AssemblyPart>();
+        if (ownerPart != null) {
+            List<Renderer> ownedRenderers = new List<Renderer>();
+            foreach (Renderer candidate in foundRenderers) {
+                if (candidate == null)
+                    continue;
+
+                AssemblyPart rendererPart =
+                    candidate.GetComponentInParent<AssemblyPart>();
+
+                if (rendererPart == ownerPart)
+                    ownedRenderers.Add(candidate);
+            }
+            renderers = ownedRenderers.ToArray();
+        }
+        else {
+            renderers = foundRenderers;
+        }
+
         colorProperties = new string[renderers.Length][];
         originalColors = new Color[renderers.Length][];
 
