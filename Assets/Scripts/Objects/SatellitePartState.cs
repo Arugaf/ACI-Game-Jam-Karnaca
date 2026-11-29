@@ -22,7 +22,11 @@ public class SatellitePartState : MonoBehaviour {
 
     [SerializeField] private GameObject realityBRepairedVisual;
 
+    [Header("Highlight")] [SerializeField] private Color highlightColor = new Color(0.2f, 0.85f, 1f, 1f);
+
     [Header("Manager")] [SerializeField] private RealityManager realityManager;
+
+    public Color HighlightColor => highlightColor;
 
     public event Action<RealityType, bool> RepairStateChanged;
 

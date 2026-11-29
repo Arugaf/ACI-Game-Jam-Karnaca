@@ -23,6 +23,16 @@ public class ObjectInteractionController : MonoBehaviour {
 
     [Header("Rotation")] [SerializeField] private float rotationSensitivity = 0.2f;
 
+    [Header("Satellite Part Separation")]
+    [Tooltip("Hold Ctrl + left mouse button over a SatellitePartState and move the cursor this far in world units to detach it.")]
+    [SerializeField, Min(0.01f)]
+    private float separationThreshold = 0.45f;
+
+    [Tooltip(
+        "Impulse applied to the detached part. The assembly receives the opposite impulse. Increase this for a stronger separation.")]
+    [SerializeField, Min(0f)]
+    private float separationImpulse = 4f;
+
     [Header("Double Click")] [SerializeField]
     private float doubleClickInterval = 0.3f;
 
@@ -43,9 +53,24 @@ public class ObjectInteractionController : MonoBehaviour {
     private float dragDistance;
     private Vector2 screenOffset;
 
+    // Mouse-driven Rigidbody poses are queued in Update and applied during
+    // the physics step through MovePosition / MoveRotation.
+    private Vector3 requestedGrabPosition;
+    private Quaternion requestedGrabRotation;
+    private bool hasRequestedGrabPose;
+
     private Vector2 leftPressPosition;
     private ObjectHighlight leftPressedObject;
     private bool leftPressWasClick;
+
+    private bool isPullingPart;
+    private SatellitePartState partBeingPulled;
+    private SatelliteAssembly partAssembly;
+    private ObjectHighlight partPullHighlight;
+    private ObjectHighlight ctrlHoveredPartHighlight;
+    private Vector2 separationStartPointer;
+    private Vector3 separationStartWorldPoint;
+    private float separationPlaneDistance;
 
     private ObjectHighlight previousClickObject;
     private float previousClickTime = -1f;
@@ -90,12 +115,26 @@ public class ObjectInteractionController : MonoBehaviour {
         }
 
         HandleMouseButtons(mouse);
+        HandlePartPull(mouse);
         HandleDragging(mouse);
         HandleRotation(mouse);
         UpdateHover(mouse);
 
         UpdateCursorInteractionState(mouse);
         UpdatePhysicsGrabState(mouse);
+    }
+
+    private void FixedUpdate() {
+        if (!hasRequestedGrabPose || selectedObject == null ||
+            (!isDraggingObject && !isRotatingObject))
+            return;
+
+        Rigidbody body = selectedObject.GetComponent<Rigidbody>();
+        if (body == null || !body.isKinematic)
+            return;
+
+        body.MovePosition(requestedGrabPosition);
+        body.MoveRotation(requestedGrabRotation);
     }
 
     private void HandleMouseButtons(Mouse mouse) {
@@ -113,40 +152,205 @@ public class ObjectInteractionController : MonoBehaviour {
     }
 
     private void BeginLeftInteraction(Mouse mouse) {
-        ObjectHighlight hitObject = GetObjectUnderPointer();
+        Vector2 pointerPosition = cursorController != null
+            ? cursorController.PointerPosition
+            : mouse.position.ReadValue();
 
-        // A click on empty space must not capture the cursor or start dragging.
+        Ray ray = playerCamera.ScreenPointToRay(pointerPosition);
+
+        if (!Physics.Raycast(ray, out RaycastHit hit, Mathf.Infinity)) {
+            leftPressedObject = null;
+            leftPressWasClick = false;
+            return;
+        }
+
+        ObjectHighlight hitObject = ResolveInteractableObject(hit);
+
+        // A click on empty space or a non-interactable collider must not
+        // capture the cursor or start dragging.
         if (hitObject == null) {
             leftPressedObject = null;
             leftPressWasClick = false;
             return;
         }
 
+        // Ctrl + left mouse button starts pulling an individual satellite part.
+        // Without Ctrl, the same click keeps the normal whole-object drag behavior.
+        if (IsPartPullModifierHeld()) {
+            SatellitePartState part =
+                hit.collider.GetComponentInParent<SatellitePartState>();
+
+            if (part != null) {
+                SatelliteAssembly assembly =
+                    part.GetComponentInParent<SatelliteAssembly>();
+
+                ObjectHighlight assemblyHighlight =
+                    assembly != null ? assembly.GetComponent<ObjectHighlight>() : null;
+
+                if (assembly != null &&
+                    assemblyHighlight != null &&
+                    assembly.CanDetach(part)) {
+                    BeginPartPull(
+                        part,
+                        assembly,
+                        assemblyHighlight,
+                        pointerPosition,
+                        hit.point
+                    );
+                    return;
+                }
+            }
+        }
+
+        isPullingPart = false;
+        hasRequestedGrabPose = false;
+        partBeingPulled = null;
+        partAssembly = null;
+
         SelectObject(hitObject);
 
         isDraggingObject = true;
         leftPressedObject = hitObject;
-        leftPressPosition = cursorController != null
-            ? cursorController.PointerPosition
-            : mouse.position.ReadValue();
+        leftPressPosition = pointerPosition;
         leftPressWasClick = true;
-
-        Vector2 pointerPosition = cursorController != null
-            ? cursorController.PointerPosition
-            : mouse.position.ReadValue();
 
         Vector3 objectScreenPosition =
             playerCamera.WorldToScreenPoint(selectedObject.transform.position);
 
         screenOffset = (Vector2)objectScreenPosition - pointerPosition;
 
-        Ray ray = playerCamera.ScreenPointToRay(pointerPosition);
         dragDistance = Vector3.Dot(
             selectedObject.transform.position - playerCamera.transform.position,
             ray.direction
         );
 
         dragDistance = Mathf.Clamp(dragDistance, minDistance, maxDistance);
+    }
+
+    private bool IsPartPullModifierHeld() {
+        Keyboard keyboard = Keyboard.current;
+
+        return keyboard != null &&
+               (keyboard.leftCtrlKey.isPressed || keyboard.rightCtrlKey.isPressed);
+    }
+
+    private bool IsPartPullGestureHeld(Mouse mouse) {
+        return IsPartPullModifierHeld() &&
+               mouse != null &&
+               mouse.leftButton.isPressed;
+    }
+
+    private void BeginPartPull(
+        SatellitePartState part,
+        SatelliteAssembly assembly,
+        ObjectHighlight assemblyHighlight,
+        Vector2 pointerPosition,
+        Vector3 hitPoint) {
+        isDraggingObject = false;
+        isRotatingObject = false;
+        isPullingPart = true;
+
+        partBeingPulled = part;
+        partAssembly = assembly;
+        selectedObject = assemblyHighlight;
+        leftPressedObject = assemblyHighlight;
+
+        // The Ctrl+LMB pull has priority over normal assembly hover. Clear
+        // the assembly hover reference before disabling it, otherwise the
+        // hover update can re-apply the assembly highlight on the next frame.
+        if (hoveredObject == assemblyHighlight)
+            hoveredObject = null;
+
+        assemblyHighlight.SetHighlighted(false);
+        partPullHighlight = part.GetComponent<ObjectHighlight>();
+        if (partPullHighlight == null)
+            partPullHighlight = part.gameObject.AddComponent<ObjectHighlight>();
+        partPullHighlight.SetHighlightColor(part.HighlightColor);
+        partPullHighlight.SetHighlighted(true);
+
+        separationStartPointer = pointerPosition;
+        separationStartWorldPoint = hitPoint;
+        separationPlaneDistance = Mathf.Max(
+            0.01f,
+            Vector3.Dot(
+                hitPoint - playerCamera.transform.position,
+                playerCamera.transform.forward
+            )
+        );
+
+        leftPressPosition = pointerPosition;
+        leftPressWasClick = false;
+
+        previousClickObject = null;
+        previousClickTime = -1f;
+    }
+
+    private void HandlePartPull(Mouse mouse) {
+        if (!isPullingPart || partBeingPulled == null ||
+            partAssembly == null)
+            return;
+
+        // Releasing Ctrl or the left mouse button cancels the pull
+        // if the separation threshold has not yet been reached.
+        if (!IsPartPullGestureHeld(mouse)) {
+            CancelPartPull();
+            return;
+        }
+
+        Vector2 pointerPosition = cursorController != null
+            ? cursorController.PointerPosition
+            : mouse.position.ReadValue();
+
+        Vector3 currentWorldPoint = playerCamera.ScreenToWorldPoint(
+            new Vector3(
+                pointerPosition.x,
+                pointerPosition.y,
+                separationPlaneDistance
+            )
+        );
+
+        Vector3 pullOffset = currentWorldPoint - separationStartWorldPoint;
+
+        if (pullOffset.magnitude < separationThreshold)
+            return;
+
+        Vector3 pullDirection = pullOffset.normalized;
+
+        SatellitePartState part = partBeingPulled;
+        SatelliteAssembly assembly = partAssembly;
+        Vector3 applicationPoint = separationStartWorldPoint;
+
+        // Clear the interaction state before detaching because the part
+        // immediately leaves the assembly hierarchy.
+        isPullingPart = false;
+        partBeingPulled = null;
+        partAssembly = null;
+        leftPressedObject = null;
+        leftPressWasClick = false;
+
+        if (partPullHighlight != null)
+            partPullHighlight.SetHighlighted(false);
+        partPullHighlight = null;
+
+        assembly.DetachPart(
+            part,
+            pullDirection,
+            applicationPoint,
+            separationImpulse
+        );
+    }
+
+    private void CancelPartPull() {
+        isPullingPart = false;
+        partBeingPulled = null;
+        partAssembly = null;
+        leftPressedObject = null;
+        leftPressWasClick = false;
+
+        if (partPullHighlight != null)
+            partPullHighlight.SetHighlighted(false);
+
+        partPullHighlight = null;
     }
 
     private void EndLeftInteraction(Mouse mouse) {
@@ -231,8 +435,13 @@ public class ObjectInteractionController : MonoBehaviour {
         Vector2 screenPosition = pointerPosition + screenOffset;
         Ray ray = playerCamera.ScreenPointToRay(screenPosition);
 
-        selectedObject.transform.position =
+        requestedGrabPosition =
             playerCamera.transform.position + ray.direction * dragDistance;
+
+        // Objects without ZeroGravityObject retain the original Transform-based
+        // interaction. Physics-managed objects are moved in FixedUpdate.
+        if (selectedObject.GetComponent<ZeroGravityObject>() == null)
+            selectedObject.transform.position = requestedGrabPosition;
     }
 
     private void HandleRotation(Mouse mouse) {
@@ -254,11 +463,37 @@ public class ObjectInteractionController : MonoBehaviour {
             cameraTransform.right
         );
 
-        selectedObject.transform.rotation =
-            yaw * pitch * selectedObject.transform.rotation;
+        requestedGrabRotation =
+            yaw * pitch * requestedGrabRotation;
+
+        // Objects without ZeroGravityObject retain the original Transform-based
+        // interaction. Physics-managed objects are rotated in FixedUpdate.
+        if (selectedObject.GetComponent<ZeroGravityObject>() == null)
+            selectedObject.transform.rotation = requestedGrabRotation;
     }
 
     private void UpdateHover(Mouse mouse) {
+        // While pulling a specific part, suppress normal hover resolution:
+        // ordinary interaction resolves the complete assembly.
+        if (isPullingPart) {
+            ClearCtrlPartHover();
+            if (partPullHighlight != null)
+                partPullHighlight.SetHighlighted(true);
+            return;
+        }
+
+        bool controlHeld = IsPartPullModifierHeld();
+
+        // Holding Ctrl previews the exact detachable part under the cursor;
+        // Ctrl + left mouse button begins pulling it.
+        // The assembly's normal hover highlight is suppressed.
+        if (controlHeld) {
+            UpdateCtrlPartHover();
+            return;
+        }
+
+        ClearCtrlPartHover();
+
         bool anyMouseButtonPressed =
             mouse.leftButton.isPressed ||
             mouse.rightButton.isPressed ||
@@ -270,6 +505,53 @@ public class ObjectInteractionController : MonoBehaviour {
         }
 
         SetHoveredObject(GetObjectUnderPointer());
+    }
+
+    private void UpdateCtrlPartHover() {
+        Vector2 pointerPosition = cursorController != null
+            ? cursorController.PointerPosition
+            : Mouse.current != null
+                ? Mouse.current.position.ReadValue()
+                : Vector2.zero;
+
+        Ray ray = playerCamera.ScreenPointToRay(pointerPosition);
+
+        SatellitePartState part = null;
+        if (Physics.Raycast(ray, out RaycastHit hit, Mathf.Infinity))
+            part = hit.collider.GetComponentInParent<SatellitePartState>();
+
+        SatelliteAssembly assembly =
+            part != null ? part.GetComponentInParent<SatelliteAssembly>() : null;
+
+        if (part == null || assembly == null || !assembly.CanDetach(part)) {
+            ClearCtrlPartHover();
+            SetHoveredObject(null);
+            return;
+        }
+
+        // Never allow the whole-assembly hover to remain active while Ctrl
+        // targeting is in effect.
+        SetHoveredObject(null);
+
+        ObjectHighlight targetHighlight = part.GetComponent<ObjectHighlight>();
+        if (targetHighlight == null)
+            targetHighlight = part.gameObject.AddComponent<ObjectHighlight>();
+
+        targetHighlight.SetHighlightColor(part.HighlightColor);
+
+        if (ctrlHoveredPartHighlight != targetHighlight) {
+            ClearCtrlPartHover();
+            ctrlHoveredPartHighlight = targetHighlight;
+        }
+
+        ctrlHoveredPartHighlight.SetHighlighted(true);
+    }
+
+    private void ClearCtrlPartHover() {
+        if (ctrlHoveredPartHighlight != null)
+            ctrlHoveredPartHighlight.SetHighlighted(false);
+
+        ctrlHoveredPartHighlight = null;
     }
 
     private ObjectHighlight GetObjectUnderPointer() {
@@ -284,11 +566,38 @@ public class ObjectInteractionController : MonoBehaviour {
         if (!Physics.Raycast(ray, out RaycastHit hit, Mathf.Infinity))
             return null;
 
+        return ResolveInteractableObject(hit);
+    }
+
+    private ObjectHighlight ResolveInteractableObject(RaycastHit hit) {
+        // A SatellitePartState can receive a temporary ObjectHighlight while
+        // Ctrl-hovering it. Ordinary interaction must still resolve the whole
+        // satellite first, otherwise that temporary component makes the part
+        // independently draggable even when Ctrl is no longer held.
+        SatellitePartState part = hit.collider.GetComponentInParent<SatellitePartState>();
+        if (part != null) {
+            SatelliteAssembly assembly = part.GetComponentInParent<SatelliteAssembly>();
+            if (assembly != null) {
+                ObjectHighlight assemblyHighlight = assembly.GetComponent<ObjectHighlight>();
+                if (assemblyHighlight != null)
+                    return assemblyHighlight;
+            }
+        }
+
         return hit.collider.GetComponentInParent<ObjectHighlight>();
     }
 
     private void SelectObject(ObjectHighlight obj) {
         selectedObject = obj;
+
+        if (selectedObject == null) {
+            hasRequestedGrabPose = false;
+            return;
+        }
+
+        requestedGrabPosition = selectedObject.transform.position;
+        requestedGrabRotation = selectedObject.transform.rotation;
+        hasRequestedGrabPose = true;
     }
 
     private void SetHoveredObject(ObjectHighlight obj) {
@@ -310,6 +619,7 @@ public class ObjectInteractionController : MonoBehaviour {
 
         bool leftInteraction =
             isCenteringObject ||
+            isPullingPart ||
             (mouse != null &&
              isDraggingObject &&
              mouse.leftButton.isPressed);
@@ -353,6 +663,9 @@ public class ObjectInteractionController : MonoBehaviour {
                 ReleasePhysicsObject(physicsObject);
             }
         }
+
+        if (!shouldGrabSelected && !isCenteringObject)
+            hasRequestedGrabPose = false;
     }
 
     private bool IsObjectInActiveDisplacements(ZeroGravityObject physicsObject) {
@@ -397,6 +710,7 @@ public class ObjectInteractionController : MonoBehaviour {
             return;
 
         selectedObject = obj;
+        hasRequestedGrabPose = false;
         isCenteringObject = true;
         isDraggingObject = false;
         isRotatingObject = false;
@@ -692,12 +1006,21 @@ public class ObjectInteractionController : MonoBehaviour {
         }
 
         isCenteringObject = false;
+        hasRequestedGrabPose = false;
         isDraggingObject = false;
         isRotatingObject = false;
+        isPullingPart = false;
+        partBeingPulled = null;
+        partAssembly = null;
         leftPressedObject = null;
         leftPressWasClick = false;
 
         SetHoveredObject(null);
+        ClearCtrlPartHover();
+
+        if (partPullHighlight != null)
+            partPullHighlight.SetHighlighted(false);
+        partPullHighlight = null;
 
         foreach (ZeroGravityObject physicsObject in grabbedPhysicsObjects) {
             if (physicsObject != null)
@@ -716,6 +1039,8 @@ public class ObjectInteractionController : MonoBehaviour {
         minDistance = Mathf.Max(0.01f, minDistance);
         maxDistance = Mathf.Max(minDistance, maxDistance);
         rotationSensitivity = Mathf.Max(0f, rotationSensitivity);
+        separationThreshold = Mathf.Max(0.01f, separationThreshold);
+        separationImpulse = Mathf.Max(0f, separationImpulse);
         doubleClickInterval = Mathf.Max(0.05f, doubleClickInterval);
         clickMovementThreshold = Mathf.Max(0f, clickMovementThreshold);
         centerMoveDuration = Mathf.Max(0.01f, centerMoveDuration);

@@ -30,7 +30,7 @@ public class RealityTransitionEffect : MonoBehaviour {
     [SerializeField, Range(0.1f, 1f)] private float trailWidth = 0.55f;
     [SerializeField, Range(0f, 1f)] private float waveGlowAlpha = 0.72f;
     [SerializeField, Range(0f, 1f)] private float maximumFlashAlpha = 0.9f;
-    [SerializeField, Range(0.01f, 0.2f)] private float flashWidth = 0.07f;
+    [SerializeField, Range(0.01f, 2f)] private float flashWidth = 0.07f;
 
     [Header("Per-Particle Glow")]
     [Tooltip("Brightness of the individual halo around each particle.")]

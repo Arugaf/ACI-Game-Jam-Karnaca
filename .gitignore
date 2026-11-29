@@ -218,4 +218,8 @@ sysinfo.txt
 
 UpgradeLog.htm
 
+/Assets/Real Stars Skybox/*
+
+!/Assets/Real Stars Skybox.meta
+
 # End of custom

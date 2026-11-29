@@ -1,32 +1,50 @@
 using UnityEngine;
 
 /// <summary>
-/// Highlights renderers from both reality model hierarchies, including
-/// currently inactive models, so the highlight survives reality switching.
+/// Highlights all renderers in this object's hierarchy, including inactive
+/// reality models. Uses MaterialPropertyBlock instead of instantiating or
+/// destroying materials, so refreshing after detachment cannot break shaders.
 /// </summary>
 public class ObjectHighlight : MonoBehaviour {
     [SerializeField] private Color highlightColor = Color.yellow;
 
     private Renderer[] renderers;
-    private Material[][] materials;
-    private Color[][] originalColors;
+    private MaterialPropertyBlock propertyBlock;
     private string[][] colorProperties;
+    private Color[][] originalColors;
+    private bool isHighlighted;
 
     private void Awake() {
-        // Include inactive renderers from both reality model trees.
-        renderers = GetComponentsInChildren<Renderer>(true);
+        propertyBlock = new MaterialPropertyBlock();
+        RefreshRenderers();
+    }
 
-        materials = new Material[renderers.Length][];
-        originalColors = new Color[renderers.Length][];
+    /// <summary>
+    /// Rebuilds the renderer cache after hierarchy changes. Does not create,
+    /// replace, or destroy materials.
+    /// </summary>
+    public void RefreshRenderers() {
+        if (propertyBlock == null)
+            propertyBlock = new MaterialPropertyBlock();
+
+        // If currently highlighted, restore the old cached renderers first.
+        if (isHighlighted)
+            ApplyHighlight(false);
+
+        renderers = GetComponentsInChildren<Renderer>(true);
         colorProperties = new string[renderers.Length][];
+        originalColors = new Color[renderers.Length][];
 
         for (int i = 0; i < renderers.Length; i++) {
-            materials[i] = renderers[i].materials;
-            originalColors[i] = new Color[materials[i].Length];
-            colorProperties[i] = new string[materials[i].Length];
+            Material[] sharedMaterials = renderers[i].sharedMaterials;
+            colorProperties[i] = new string[sharedMaterials.Length];
+            originalColors[i] = new Color[sharedMaterials.Length];
 
-            for (int j = 0; j < materials[i].Length; j++) {
-                Material mat = materials[i][j];
+            for (int j = 0; j < sharedMaterials.Length; j++) {
+                Material mat = sharedMaterials[j];
+
+                if (mat == null)
+                    continue;
 
                 if (mat.HasProperty("_BaseColor"))
                     colorProperties[i][j] = "_BaseColor";
@@ -34,37 +52,56 @@ public class ObjectHighlight : MonoBehaviour {
                     colorProperties[i][j] = "_Color";
 
                 string property = colorProperties[i][j];
-                originalColors[i][j] = property != null ? mat.GetColor(property) : Color.white;
+                originalColors[i][j] =
+                    property != null ? mat.GetColor(property) : Color.white;
             }
         }
+
+        if (isHighlighted)
+            ApplyHighlight(true);
     }
 
     public void SetHighlighted(bool highlighted) {
-        if (materials == null)
+        isHighlighted = highlighted;
+        ApplyHighlight(highlighted);
+    }
+
+    /// <summary>Changes the highlight tint without rebuilding the renderer cache.</summary>
+    public void SetHighlightColor(Color color) {
+        highlightColor = color;
+        if (isHighlighted)
+            ApplyHighlight(true);
+    }
+
+    private void ApplyHighlight(bool highlighted) {
+        if (renderers == null || propertyBlock == null)
             return;
 
-        for (int i = 0; i < materials.Length; i++) {
-            for (int j = 0; j < materials[i].Length; j++) {
-                Material mat = materials[i][j];
+        for (int i = 0; i < renderers.Length; i++) {
+            Renderer renderer = renderers[i];
+
+            if (renderer == null)
+                continue;
+
+            for (int j = 0; j < colorProperties[i].Length; j++) {
                 string property = colorProperties[i][j];
 
-                if (mat == null || property == null)
+                if (string.IsNullOrEmpty(property))
                     continue;
 
-                mat.SetColor(property, highlighted ? highlightColor : originalColors[i][j]);
+                renderer.GetPropertyBlock(propertyBlock, j);
+                propertyBlock.SetColor(
+                    property,
+                    highlighted ? highlightColor : originalColors[i][j]
+                );
+                renderer.SetPropertyBlock(propertyBlock, j);
+                propertyBlock.Clear();
             }
         }
     }
 
     private void OnDestroy() {
-        if (materials == null)
-            return;
-
-        for (int i = 0; i < materials.Length; i++) {
-            for (int j = 0; j < materials[i].Length; j++) {
-                if (materials[i][j] != null)
-                    Destroy(materials[i][j]);
-            }
-        }
+        // Materials are owned by their renderers/assets, never by this helper.
+        // Do not Destroy() them here.
     }
 }
