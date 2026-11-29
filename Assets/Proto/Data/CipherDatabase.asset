@@ -1,0 +1,141 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 9fc0d77d286e4bc4a9a165017f19ace3, type: 3}
+  m_Name: CipherDatabase
+  m_EditorClassIdentifier: Assembly-CSharp::Proto.CipherDatabase
+  entries:
+  - id: dir_left
+    category: 0
+    meaningRu: "\u0412\u043B\u0435\u0432\u043E"
+    meaningEn: Left
+    russianWord: "\u041B\u0423\u041D\u0410"
+    chineseGlyph: "\u6708"
+    swatchColor: {r: 1, g: 1, b: 1, a: 1}
+    numberValue: 0
+    exclusiveLayer: 0
+  - id: dir_right
+    category: 0
+    meaningRu: "\u0412\u043F\u0440\u0430\u0432\u043E"
+    meaningEn: Right
+    russianWord: "\u0421\u041E\u041B\u041D\u0426\u0415"
+    chineseGlyph: "\u65E5"
+    swatchColor: {r: 1, g: 1, b: 1, a: 1}
+    numberValue: 0
+    exclusiveLayer: 1
+  - id: dir_up
+    category: 0
+    meaningRu: "\u0412\u0432\u0435\u0440\u0445"
+    meaningEn: Up
+    russianWord: "\u0413\u041E\u0420\u0410"
+    chineseGlyph: "\u5C71"
+    swatchColor: {r: 1, g: 1, b: 1, a: 1}
+    numberValue: 0
+    exclusiveLayer: 1
+  - id: dir_down
+    category: 0
+    meaningRu: "\u0412\u043D\u0438\u0437"
+    meaningEn: Down
+    russianWord: "\u0412\u041E\u0414\u0410"
+    chineseGlyph: "\u6C34"
+    swatchColor: {r: 1, g: 1, b: 1, a: 1}
+    numberValue: 0
+    exclusiveLayer: 0
+  - id: col_yellow
+    category: 1
+    meaningRu: "\u0416\u0451\u043B\u0442\u044B\u0439"
+    meaningEn: Yellow
+    russianWord: "\u041E\u0413\u041E\u041D\u042C"
+    chineseGlyph: "\u706B"
+    swatchColor: {r: 0.98, g: 0.8, b: 0.14, a: 1}
+    numberValue: 0
+    exclusiveLayer: 0
+  - id: col_blue
+    category: 1
+    meaningRu: "\u0421\u0438\u043D\u0438\u0439"
+    meaningEn: Blue
+    russianWord: "\u041B\u0415\u0421"
+    chineseGlyph: "\u6728"
+    swatchColor: {r: 0.22, g: 0.55, b: 0.96, a: 1}
+    numberValue: 0
+    exclusiveLayer: 0
+  - id: col_green
+    category: 1
+    meaningRu: "\u0417\u0435\u043B\u0451\u043D\u044B\u0439"
+    meaningEn: Green
+    russianWord: "\u0412\u0415\u0422\u0415\u0420"
+    chineseGlyph: "\u98CE"
+    swatchColor: {r: 0.18, g: 0.8, b: 0.44, a: 1}
+    numberValue: 0
+    exclusiveLayer: 1
+  - id: col_red
+    category: 1
+    meaningRu: "\u041A\u0440\u0430\u0441\u043D\u044B\u0439"
+    meaningEn: Red
+    russianWord: "\u041A\u0410\u041C\u0415\u041D\u042C"
+    chineseGlyph: "\u77F3"
+    swatchColor: {r: 0.92, g: 0.26, b: 0.26, a: 1}
+    numberValue: 0
+    exclusiveLayer: 1
+  - id: num_1
+    category: 2
+    meaningRu: 1
+    meaningEn: 1
+    russianWord: "\u041F\u0422\u0418\u0426\u0410"
+    chineseGlyph: "\u9E1F"
+    swatchColor: {r: 1, g: 1, b: 1, a: 1}
+    numberValue: 1
+    exclusiveLayer: 1
+  - id: num_2
+    category: 2
+    meaningRu: 2
+    meaningEn: 2
+    russianWord: "\u0420\u0415\u041A\u0410"
+    chineseGlyph: "\u5DDD"
+    swatchColor: {r: 1, g: 1, b: 1, a: 1}
+    numberValue: 2
+    exclusiveLayer: 0
+  - id: num_3
+    category: 2
+    meaningRu: 3
+    meaningEn: 3
+    russianWord: "\u041E\u0411\u041B\u0410\u041A\u041E"
+    chineseGlyph: "\u4E91"
+    swatchColor: {r: 1, g: 1, b: 1, a: 1}
+    numberValue: 3
+    exclusiveLayer: 1
+  - id: num_4
+    category: 2
+    meaningRu: 4
+    meaningEn: 4
+    russianWord: "\u0414\u041E\u0416\u0414\u042C"
+    chineseGlyph: "\u96E8"
+    swatchColor: {r: 1, g: 1, b: 1, a: 1}
+    numberValue: 4
+    exclusiveLayer: 0
+  - id: num_5
+    category: 2
+    meaningRu: 5
+    meaningEn: 5
+    russianWord: "\u0421\u041D\u0415\u0413"
+    chineseGlyph: "\u96EA"
+    swatchColor: {r: 1, g: 1, b: 1, a: 1}
+    numberValue: 5
+    exclusiveLayer: 1
+  - id: num_6
+    category: 2
+    meaningRu: 6
+    meaningEn: 6
+    russianWord: "\u0417\u0412\u0415\u0417\u0414\u0410"
+    chineseGlyph: "\u661F"
+    swatchColor: {r: 1, g: 1, b: 1, a: 1}
+    numberValue: 6
+    exclusiveLayer: 0

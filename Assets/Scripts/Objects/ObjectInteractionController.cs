@@ -1,6 +1,8 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 
 /// <summary>
@@ -49,6 +51,9 @@ public class ObjectInteractionController : MonoBehaviour {
     private ObjectHighlight selectedObject;
     private ObjectHighlight hoveredObject;
 
+    public event Action<ObjectHighlight> ObjectSelected;
+    public event Action<ObjectHighlight> ObjectCentered;
+
     private bool isDraggingObject;
     private float dragDistance;
     private Vector2 screenOffset;
@@ -58,6 +63,9 @@ public class ObjectInteractionController : MonoBehaviour {
     private Vector3 requestedGrabPosition;
     private Quaternion requestedGrabRotation;
     private bool hasRequestedGrabPose;
+    private Vector3 trackedDragVelocity;
+    private Vector3 lastGrabWorldPosition;
+    private bool hasLastGrabWorldPosition;
 
     private Vector2 leftPressPosition;
     private ObjectHighlight leftPressedObject;
@@ -133,6 +141,15 @@ public class ObjectInteractionController : MonoBehaviour {
         if (body == null || !body.isKinematic)
             return;
 
+        if (isDraggingObject) {
+            Vector3 instantVel = hasLastGrabWorldPosition
+                ? (requestedGrabPosition - lastGrabWorldPosition) / Time.fixedDeltaTime
+                : Vector3.zero;
+            trackedDragVelocity = Vector3.Lerp(trackedDragVelocity, instantVel, 0.45f);
+            lastGrabWorldPosition = requestedGrabPosition;
+            hasLastGrabWorldPosition = true;
+        }
+
         body.MovePosition(requestedGrabPosition);
         body.MoveRotation(requestedGrabRotation);
     }
@@ -151,7 +168,17 @@ public class ObjectInteractionController : MonoBehaviour {
             isRotatingObject = false;
     }
 
+    private static bool IsPointerOverUI() {
+        return EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+    }
+
     private void BeginLeftInteraction(Mouse mouse) {
+        if (IsPointerOverUI()) {
+            leftPressedObject = null;
+            leftPressWasClick = false;
+            return;
+        }
+
         Vector2 pointerPosition = cursorController != null
             ? cursorController.PointerPosition
             : mouse.position.ReadValue();
@@ -204,6 +231,8 @@ public class ObjectInteractionController : MonoBehaviour {
 
         isPullingPart = false;
         hasRequestedGrabPose = false;
+        trackedDragVelocity = Vector3.zero;
+        hasLastGrabWorldPosition = false;
         partBeingPulled = null;
         partAssembly = null;
 
@@ -382,6 +411,11 @@ public class ObjectInteractionController : MonoBehaviour {
     }
 
     private void BeginRightInteraction() {
+        if (IsPointerOverUI()) {
+            isRotatingObject = false;
+            return;
+        }
+
         ObjectHighlight hitObject = GetObjectUnderPointer();
 
         if (hitObject == null) {
@@ -473,6 +507,12 @@ public class ObjectInteractionController : MonoBehaviour {
     }
 
     private void UpdateHover(Mouse mouse) {
+        if (IsPointerOverUI()) {
+            ClearCtrlPartHover();
+            SetHoveredObject(null);
+            return;
+        }
+
         // While pulling a specific part, suppress normal hover resolution:
         // ordinary interaction resolves the complete assembly.
         if (isPullingPart) {
@@ -598,6 +638,7 @@ public class ObjectInteractionController : MonoBehaviour {
         requestedGrabPosition = selectedObject.transform.position;
         requestedGrabRotation = selectedObject.transform.rotation;
         hasRequestedGrabPose = true;
+        ObjectSelected?.Invoke(selectedObject);
     }
 
     private void SetHoveredObject(ObjectHighlight obj) {
@@ -701,8 +742,11 @@ public class ObjectInteractionController : MonoBehaviour {
         if (physicsObject == null)
             return;
 
-        if (grabbedPhysicsObjects.Remove(physicsObject))
-            physicsObject.SetGrabbed(false);
+        if (grabbedPhysicsObjects.Remove(physicsObject)) {
+            physicsObject.SetGrabbed(false, trackedDragVelocity, Vector3.zero);
+            trackedDragVelocity = Vector3.zero;
+            hasLastGrabWorldPosition = false;
+        }
     }
 
     private void StartCentering(ObjectHighlight obj) {
@@ -711,6 +755,8 @@ public class ObjectInteractionController : MonoBehaviour {
 
         selectedObject = obj;
         hasRequestedGrabPose = false;
+        trackedDragVelocity = Vector3.zero;
+        hasLastGrabWorldPosition = false;
         isCenteringObject = true;
         isDraggingObject = false;
         isRotatingObject = false;
@@ -997,6 +1043,9 @@ public class ObjectInteractionController : MonoBehaviour {
             ReleasePhysicsObject(selectedObject.GetComponent<ZeroGravityObject>());
 
         UpdateCursorInteractionState(Mouse.current);
+
+        if (selectedObject != null)
+            ObjectCentered?.Invoke(selectedObject);
     }
 
     private void OnDisable() {

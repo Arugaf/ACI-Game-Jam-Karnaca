@@ -1,0 +1,41 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: b54553e0dc112104cb30e8ffa4c5b461, type: 3}
+  m_Name: MiniGameConfig
+  m_EditorClassIdentifier: Assembly-CSharp::Proto.MiniGameConfig
+  puzzle1SequenceCellIndices: 060000001200000002000000140000000e0000000c000000i
+  puzzle2Pairs:
+  - colorId: col_yellow
+    directionId: dir_up
+  - colorId: col_blue
+    directionId: dir_right
+  - colorId: col_green
+    directionId: dir_left
+  - colorId: col_red
+    directionId: dir_down
+  puzzle3PerimeterColorIds:
+  - col_yellow
+  - col_blue
+  - col_green
+  - col_red
+  puzzle3RingTargetColorIds:
+  - col_blue
+  - col_yellow
+  - col_green
+  puzzle3RingStartPositions: 030000000200000000000000i
+  puzzle4FlaskTargets:
+  - colorId: col_yellow
+    numberId: num_2
+  - colorId: col_blue
+    numberId: num_5
+  - colorId: col_green
+    numberId: num_3

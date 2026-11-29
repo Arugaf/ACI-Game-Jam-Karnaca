@@ -14,6 +14,9 @@ using UnityEngine;
 [RequireComponent(typeof(Rigidbody))]
 public class ZeroGravityObject : MonoBehaviour {
     [Header("Initial Rotation")] [SerializeField]
+    private bool enableInitialRotation = true;
+
+    [SerializeField]
     private bool randomizeInitialRotation = true;
 
     [Tooltip("Used when random initial rotation is disabled. Values are degrees per second in local space.")]
@@ -40,6 +43,8 @@ public class ZeroGravityObject : MonoBehaviour {
     [Tooltip("Strength of the force that pulls the object back inside its allowed area.")] [SerializeField, Min(0f)]
     private float boundarySpring = 18f;
 
+    [SerializeField] private bool updateRestPositionOnRelease = true;
+
     [Header("Camera Safety")]
     [Tooltip("Camera used as the repulsion source. If empty, Camera.main is used.")]
     [SerializeField]
@@ -59,6 +64,20 @@ public class ZeroGravityObject : MonoBehaviour {
     [SerializeField, Min(0.01f)]
     private float cameraRepulsionMaxSpeed = 2.5f;
 
+    [Header("Player Sphere & Orbit")]
+    [SerializeField] private bool usePlayerSphereBounds = false;
+    [SerializeField, Min(0.5f)] private float outerSphereRadius = 5.2f;
+    [SerializeField, Min(0f)] private float outerSphereSpring = 6.5f;
+    [SerializeField] private float orbitTangentialSpeed = 0.45f;
+    [SerializeField, Min(0f)] private float orbitAssistStrength = 0.55f;
+    [SerializeField, Range(0f, 1.5f)] private float playerBounceRestitution = 0.75f;
+    [SerializeField, Min(0f)] private float playerBounceTumble = 0.35f;
+    [SerializeField] private bool enableRandomWander = false;
+    [SerializeField, Min(0.5f)] private float wanderIntervalMin = 5f;
+    [SerializeField, Min(0.5f)] private float wanderIntervalMax = 11f;
+    [SerializeField, Min(0f)] private float wanderAcceleration = 0.22f;
+    [SerializeField, Range(0f, 1f)] private float wanderChangeChance = 0.55f;
+
     [Header("Collision Diagnostics")]
     [Tooltip("Writes collision impulse and angular-velocity data to the Console. Enable temporarily while testing.")]
     [SerializeField]
@@ -76,6 +95,8 @@ public class ZeroGravityObject : MonoBehaviour {
     private Vector3 restPosition;
     private bool isGrabbed;
     private bool rotationPermanentlyStopped;
+    private Vector3 currentWanderDirection;
+    private float nextWanderChangeTime;
 
     // Temporary collision investigation state.
     private int activeCollisionCount;
@@ -96,6 +117,65 @@ public class ZeroGravityObject : MonoBehaviour {
         maxLinearSpeed = Mathf.Max(0.01f, newMaxLinearSpeed);
         maxDisplacement = Mathf.Max(0f, newMaxDisplacement);
         boundarySpring = Mathf.Max(0f, newBoundarySpring);
+    }
+
+    public void ConfigureProtoInertia(
+        bool initialSpin,
+        float newLinearDamping,
+        float newAngularDamping,
+        float newMaxLinearSpeed,
+        float newMaxDisplacement,
+        float newBoundarySpring,
+        bool resetRestPosOnRelease) {
+        enableInitialRotation = initialSpin;
+        linearDamping = Mathf.Max(0f, newLinearDamping);
+        angularDamping = Mathf.Max(0f, newAngularDamping);
+        maxLinearSpeed = Mathf.Max(0.01f, newMaxLinearSpeed);
+        maxDisplacement = Mathf.Max(0f, newMaxDisplacement);
+        boundarySpring = Mathf.Max(0f, newBoundarySpring);
+        updateRestPositionOnRelease = resetRestPosOnRelease;
+
+        if (rb != null) {
+            rb.linearDamping = linearDamping;
+            rb.angularDamping = angularDamping;
+        }
+    }
+
+    public void ConfigureSpherePhysics(
+        float newLinearDamping,
+        float newAngularDamping,
+        float newMaxLinearSpeed,
+        float newOuterSphereRadius,
+        float newOuterSphereSpring,
+        float newMinCameraDistance,
+        float newPlayerBounceRestitution,
+        float newOrbitTangentialSpeed,
+        float newOrbitAssistStrength,
+        bool newEnableRandomWander = true,
+        float newWanderAcceleration = 0.22f,
+        float newWanderIntervalMin = 5f,
+        float newWanderIntervalMax = 11f,
+        float newWanderChangeChance = 0.55f) {
+        usePlayerSphereBounds = true;
+        linearDamping = Mathf.Max(0f, newLinearDamping);
+        angularDamping = Mathf.Max(0f, newAngularDamping);
+        maxLinearSpeed = Mathf.Max(0.01f, newMaxLinearSpeed);
+        outerSphereRadius = Mathf.Max(0.5f, newOuterSphereRadius);
+        outerSphereSpring = Mathf.Max(0f, newOuterSphereSpring);
+        minimumCameraDistance = Mathf.Max(0.01f, newMinCameraDistance);
+        playerBounceRestitution = Mathf.Clamp(newPlayerBounceRestitution, 0f, 1.5f);
+        orbitTangentialSpeed = newOrbitTangentialSpeed;
+        orbitAssistStrength = Mathf.Max(0f, newOrbitAssistStrength);
+        enableRandomWander = newEnableRandomWander;
+        wanderAcceleration = Mathf.Max(0f, newWanderAcceleration);
+        wanderIntervalMin = Mathf.Max(0.5f, newWanderIntervalMin);
+        wanderIntervalMax = Mathf.Max(wanderIntervalMin, newWanderIntervalMax);
+        wanderChangeChance = Mathf.Clamp01(newWanderChangeChance);
+
+        if (rb != null) {
+            rb.linearDamping = linearDamping;
+            rb.angularDamping = angularDamping;
+        }
     }
 
     private void Awake() {
@@ -119,8 +199,13 @@ public class ZeroGravityObject : MonoBehaviour {
         rb.maxAngularVelocity = maxAngularVelocity;
 
         restPosition = rb.position;
+        currentWanderDirection = Vector3.zero;
+        nextWanderChangeTime = Time.time + Random.Range(wanderIntervalMin, wanderIntervalMax);
 
-        InitializeRotation();
+        if (enableInitialRotation)
+            InitializeRotation();
+        else
+            rb.angularVelocity = Vector3.zero;
     }
 
     /// <summary>
@@ -148,6 +233,19 @@ public class ZeroGravityObject : MonoBehaviour {
         minimumCameraDistance = source.minimumCameraDistance;
         cameraRepulsionStrength = source.cameraRepulsionStrength;
         maxCameraRepulsionAcceleration = source.maxCameraRepulsionAcceleration;
+
+        usePlayerSphereBounds = source.usePlayerSphereBounds;
+        outerSphereRadius = source.outerSphereRadius;
+        outerSphereSpring = source.outerSphereSpring;
+        orbitTangentialSpeed = source.orbitTangentialSpeed;
+        orbitAssistStrength = source.orbitAssistStrength;
+        playerBounceRestitution = source.playerBounceRestitution;
+        playerBounceTumble = source.playerBounceTumble;
+        enableRandomWander = source.enableRandomWander;
+        wanderIntervalMin = source.wanderIntervalMin;
+        wanderIntervalMax = source.wanderIntervalMax;
+        wanderAcceleration = source.wanderAcceleration;
+        wanderChangeChance = source.wanderChangeChance;
 
         solverIterations = source.solverIterations;
         solverVelocityIterations = source.solverVelocityIterations;
@@ -204,8 +302,9 @@ public class ZeroGravityObject : MonoBehaviour {
         // A manual grab permanently disables the object's initial,
         // autonomous spin. It does NOT disable angular velocity produced
         // later by physical collisions.
+        float allowedSpeed = GetAllowedLinearSpeed();
         rb.linearVelocity =
-            Vector3.ClampMagnitude(rb.linearVelocity, maxLinearSpeed);
+            Vector3.ClampMagnitude(rb.linearVelocity, allowedSpeed);
 
         // Always clamp angular speed, including collision-generated spin.
         // Never force angularVelocity to zero here: doing so would erase
@@ -223,8 +322,72 @@ public class ZeroGravityObject : MonoBehaviour {
             );
         }
 
-        ApplyRestoringForce();
+        if (usePlayerSphereBounds && playerCamera != null)
+            ApplyPlayerSpherePhysics();
+        else
+            ApplyRestoringForce();
+
         ApplyCameraRepulsion();
+    }
+
+    private void ApplyPlayerSpherePhysics() {
+        Vector3 radial = rb.position - playerCamera.transform.position;
+        float distance = radial.magnitude;
+        Vector3 radialDir = distance > 0.0001f ? radial / distance : playerCamera.transform.forward;
+
+        // Elastic bounce off the player's inner safety sphere
+        if (distance < minimumCameraDistance) {
+            float inwardSpeed = Vector3.Dot(rb.linearVelocity, -radialDir);
+            if (inwardSpeed > 0.05f) {
+                rb.linearVelocity += radialDir * (inwardSpeed * (1f + playerBounceRestitution));
+                if (playerBounceTumble > 0f) {
+                    Vector3 spinAxis = Vector3.Cross(radialDir, rb.linearVelocity);
+                    if (spinAxis.sqrMagnitude < 0.0001f)
+                        spinAxis = Vector3.up;
+                    rb.AddTorque(spinAxis.normalized * (inwardSpeed * playerBounceTumble), ForceMode.VelocityChange);
+                }
+            }
+        }
+
+        // Elastic outer sphere spring pulling distant objects back toward the player
+        if (distance > outerSphereRadius) {
+            float excess = distance - outerSphereRadius;
+            rb.AddForce(-radialDir * (excess * outerSphereSpring), ForceMode.Acceleration);
+        }
+
+        // Gentle orbital rotation around the player inside the sphere
+        Vector3 tangentVel = rb.linearVelocity - radialDir * Vector3.Dot(rb.linearVelocity, radialDir);
+        if (orbitAssistStrength > 0.0001f) {
+            Vector3 tangent = Vector3.Cross(Vector3.up, radial);
+            if (tangent.sqrMagnitude < 0.0001f)
+                tangent = Vector3.Cross(Vector3.forward, radial);
+
+            if (tangent.sqrMagnitude > 0.0001f) {
+                tangent.Normalize();
+                float currentTangential = Vector3.Dot(rb.linearVelocity, tangent);
+                float tangentialDelta = orbitTangentialSpeed - currentTangential;
+                rb.AddForce(tangent * (tangentialDelta * orbitAssistStrength), ForceMode.Acceleration);
+            }
+        }
+
+        float tangentSpeedSq = tangentVel.sqrMagnitude;
+        if (tangentSpeedSq > 0.0001f && distance > minimumCameraDistance + 0.3f) {
+            float centripetal = Mathf.Min(tangentSpeedSq / Mathf.Max(1f, distance), 2f);
+            rb.AddForce(-radialDir * centripetal, ForceMode.Acceleration);
+        }
+
+        // Occasional gentle random direction change for some parts
+        if (enableRandomWander) {
+            if (Time.time >= nextWanderChangeTime) {
+                nextWanderChangeTime = Time.time + Random.Range(wanderIntervalMin, wanderIntervalMax);
+                currentWanderDirection = Random.value <= wanderChangeChance
+                    ? Random.onUnitSphere
+                    : Vector3.zero;
+            }
+
+            if (currentWanderDirection.sqrMagnitude > 0.001f && rb.linearVelocity.magnitude < 1.2f)
+                rb.AddForce(currentWanderDirection * wanderAcceleration, ForceMode.Acceleration);
+        }
     }
 
     private void ApplyRestoringForce() {
@@ -292,6 +455,13 @@ public class ZeroGravityObject : MonoBehaviour {
     /// manipulating this object.
     /// </summary>
     public void SetGrabbed(bool grabbed) {
+        SetGrabbed(grabbed, Vector3.zero, Vector3.zero);
+    }
+
+    public void SetGrabbed(
+        bool grabbed,
+        Vector3 releaseLinearVelocity,
+        Vector3 releaseAngularVelocity) {
         if (rb == null || isGrabbed == grabbed)
             return;
 
@@ -301,7 +471,8 @@ public class ZeroGravityObject : MonoBehaviour {
             // Stop the current spin and make the body kinematic while it is
             // controlled by the interaction script. Do not freeze rotation
             // constraints: manual rotation must remain possible.
-            Debug.LogWarning($"{name}: rotation stopped by SetGrabbed(true)", this);
+            if (logCollisionDiagnostics)
+                Debug.LogWarning($"{name}: rotation stopped by SetGrabbed(true)", this);
             rotationPermanentlyStopped = true;
 
             rb.linearVelocity = Vector3.zero;
@@ -322,15 +493,21 @@ public class ZeroGravityObject : MonoBehaviour {
             // impulses can generate angular velocity again.
             rb.ResetInertiaTensor();
 
-            rb.linearVelocity = Vector3.zero;
-            rb.angularVelocity = Vector3.zero;
+            rb.linearVelocity = Vector3.ClampMagnitude(releaseLinearVelocity, maxLinearSpeed);
+            rb.angularVelocity = Vector3.ClampMagnitude(releaseAngularVelocity, maxAngularVelocity);
+
+            currentWanderDirection = Vector3.zero;
+            nextWanderChangeTime = Time.time + Random.Range(wanderIntervalMin, wanderIntervalMax);
 
             // A body manipulated through Transform while kinematic can remain
             // asleep after release. Explicitly wake it so the next contact is
             // solved as a normal dynamic collision.
             rb.WakeUp();
 
-            restPosition = rb.position;
+            if (updateRestPositionOnRelease)
+                restPosition = rb.position;
+        currentWanderDirection = Vector3.zero;
+        nextWanderChangeTime = Time.time + Random.Range(wanderIntervalMin, wanderIntervalMax);
         }
     }
 
@@ -349,7 +526,10 @@ public class ZeroGravityObject : MonoBehaviour {
         rb.linearVelocity =
             Vector3.ClampMagnitude(rb.linearVelocity, maxLinearSpeed);
 
-        restPosition = rb.position;
+        if (updateRestPositionOnRelease)
+            restPosition = rb.position;
+        currentWanderDirection = Vector3.zero;
+        nextWanderChangeTime = Time.time + Random.Range(wanderIntervalMin, wanderIntervalMax);
 
         Vector3 angularVelocityBeforeClamp = rb.angularVelocity;
         rb.angularVelocity =
@@ -487,7 +667,8 @@ public class ZeroGravityObject : MonoBehaviour {
     /// future physical collisions from rotating the Rigidbody.
     /// </summary>
     public void ResetAngularVelocity() {
-        Debug.LogWarning($"{name}: rotation stopped by ResetAngularVelocity()", this);
+        if (logCollisionDiagnostics)
+            Debug.LogWarning($"{name}: rotation stopped by ResetAngularVelocity()", this);
         rotationPermanentlyStopped = true;
 
         if (rb != null)

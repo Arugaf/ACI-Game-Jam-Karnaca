@@ -1,5 +1,7 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 
 /// <summary>
@@ -20,6 +22,13 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
     [SerializeField, Min(0.001f)] private float scrollSensitivity = 0.5f;
     [SerializeField] private float rotationSensitivity = 0.2f;
 
+    [Header("Release Inertia")]
+    [SerializeField] private bool enableReleaseInertia = true;
+    [SerializeField, Min(0f)] private float linearInertiaMultiplier = 0.85f;
+    [SerializeField, Min(0f)] private float angularInertiaMultiplier = 0.65f;
+    [SerializeField, Min(0f)] private float maxReleaseLinearSpeed = 5.5f;
+    [SerializeField, Min(0f)] private float maxReleaseAngularSpeed = 3.5f;
+
     [Header("Separation")] [SerializeField, Min(0.01f)]
     private float separationThreshold = 0.4f;
 
@@ -39,6 +48,11 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
     private Vector3 requestedPosition;
     private Quaternion requestedRotation;
     private bool hasRequestedPose;
+    private Vector3 trackedLinearVelocity;
+    private Vector3 trackedAngularVelocity;
+    private Vector3 lastTrackedPosition;
+    private Quaternion lastTrackedRotation;
+    private bool hasLastTrackedPose;
     private bool didSnapThisHold;
     private AssemblyGroup hoveredGroup;
 
@@ -47,6 +61,9 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
     [SerializeField, Min(0.05f)] private float centerMoveDuration = 0.4f;
     [SerializeField, Min(0f)] private float clickMovementThreshold = 10f;
     [SerializeField, Min(0.01f)] private float doubleClickRelocationDepth = 1.5f;
+    [SerializeField] private bool useImpulseRelocation = false;
+    [SerializeField, Min(0f)] private float doubleClickPushSpeed = 3.2f;
+    [SerializeField, Min(0f)] private float doubleClickPushAngularSpeed = 1.1f;
 
     [Header("Automatic obstruction relocation")]
     [SerializeField, Min(0.01f)] private float obstructionDetectionRadius = 1.5f;
@@ -57,18 +74,23 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
     [SerializeField, Min(1)] private int placementRows = 3;
 
     private AssemblyGroup lastClickedGroup;
+    private AssemblyGroup lastCenteredGroup;
     private float lastClickTime = -1f;
     private Vector2 lastClickPointer;
     private AssemblyGroup currentClickGroup;
     private Vector2 currentClickStartPointer;
     private bool currentClickMoved;
     private bool centering;
+    private bool centeringIsRelocation;
     private float centeringStartTime;
     private Vector3 centeringStartPosition;
     private Quaternion centeringStartRotation;
     private Vector3 centeringTargetPosition;
     private readonly List<DisplacementPlan> activeDisplacements =
         new List<DisplacementPlan>();
+
+    public event Action<AssemblyPart> PartSelected;
+    public event Action<AssemblyPart> PartCentered;
 
     private struct DisplacementPlan {
         public AssemblyGroup Group;
@@ -144,6 +166,8 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
             bool wasSimpleClick =
                 dragging && !currentClickMoved && currentClickGroup != null &&
                 !didSnapThisHold && !pulling;
+            bool applyLinearInertia =
+                dragging && currentClickMoved && !didSnapThisHold && !pulling;
 
             if (wasSimpleClick) {
                 lastClickedGroup = currentClickGroup;
@@ -158,7 +182,7 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
             dragging = false;
             pulling = false;
             didSnapThisHold = false;
-            ReleaseSelected();
+            ReleaseSelected(applyLinearInertia);
         }
 
         if (mouse.rightButton.wasPressedThisFrame) {
@@ -170,8 +194,9 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
             UpdateRotate(mouse);
 
         if (mouse.rightButton.wasReleasedThisFrame) {
+            bool applyAngularInertia = rotating;
             rotating = false;
-            ReleaseSelected();
+            ReleaseSelected(applyAngularInertia);
         }
 
         UpdateHoverHighlight(mouse, alt, ctrl);
@@ -181,7 +206,7 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
     private void FixedUpdate() {
         if (centering) {
             if (selectedGroup == null || selectedGroup.Body == null) {
-                FinishCentering();
+                FinishCentering(false);
                 return;
             }
 
@@ -217,7 +242,7 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
                     plan.Group.Body.rotation = plan.Rotation;
                 }
 
-                FinishCentering();
+                FinishCentering(true);
             }
             return;
         }
@@ -227,6 +252,29 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
 
         Rigidbody requestedBody = selectedGroup.Body;
         if (!requestedBody.isKinematic) return;
+
+        float dt = Time.fixedDeltaTime;
+        if (hasLastTrackedPose && dt > 0.0001f) {
+            if (dragging) {
+                Vector3 instantLinear = (requestedPosition - lastTrackedPosition) / dt;
+                trackedLinearVelocity = Vector3.Lerp(trackedLinearVelocity, instantLinear, 0.45f);
+            }
+
+            if (rotating) {
+                Quaternion deltaRot = requestedRotation * Quaternion.Inverse(lastTrackedRotation);
+                deltaRot.ToAngleAxis(out float angleDeg, out Vector3 axis);
+                if (angleDeg > 180f) angleDeg -= 360f;
+                Vector3 instantAngular = (axis.sqrMagnitude > 0.0001f && Mathf.Abs(angleDeg) > 0.001f)
+                    ? axis.normalized * (angleDeg * Mathf.Deg2Rad / dt)
+                    : Vector3.zero;
+                trackedAngularVelocity = Vector3.Lerp(trackedAngularVelocity, instantAngular, 0.45f);
+            }
+        }
+
+        lastTrackedPosition = requestedPosition;
+        lastTrackedRotation = requestedRotation;
+        hasLastTrackedPose = true;
+
         requestedBody.MovePosition(requestedPosition);
         requestedBody.MoveRotation(requestedRotation);
     }
@@ -248,6 +296,7 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
     }
 
     private void BeginDrag(Mouse mouse, bool alt) {
+        if (IsPointerOverUI()) return;
         if (!TryGetHit(mouse, out RaycastHit hit)) return;
         AssemblyGroup group = assemblySystem.GetGroupFromCollider(hit.collider);
         if (group == null || group.Body == null) return;
@@ -260,8 +309,10 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
             group);
 
         selectedGroup = group;
-        selectedPart = hit.collider.GetComponentInParent<AssemblyPart>();
+        selectedPart = hitPart;
         selectedConnection = null;
+        if (selectedPart != null)
+            PartSelected?.Invoke(selectedPart);
         GrabSelected();
 
         Vector2 pointer = Pointer(mouse);
@@ -284,12 +335,18 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
 
         requestedPosition = group.transform.position;
         requestedRotation = group.transform.rotation;
+        ResetInertiaTracker(group.transform);
         hasRequestedPose = true;
         dragging = true;
         didSnapThisHold = false;
     }
 
     private bool TryHandleDoubleClick(Mouse mouse, bool alt) {
+        if (IsPointerOverUI()) {
+            InvalidateLastClick();
+            return false;
+        }
+
         if (!TryGetHit(mouse, out RaycastHit hit)) {
             InvalidateLastClick();
             return false;
@@ -300,6 +357,8 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
             InvalidateLastClick();
             return false;
         }
+
+        AssemblyPart clickedPart = hit.collider.GetComponentInParent<AssemblyPart>();
 
         Vector2 pointer = Pointer(mouse);
         bool isDoubleClick =
@@ -313,11 +372,17 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
             float forwardDepth = Vector3.Dot(
                 clickedGroup.transform.position - playerCamera.transform.position,
                 playerCamera.transform.forward);
+            Vector3 viewportPos = playerCamera.WorldToViewportPoint(clickedGroup.transform.position);
+            bool isNearCenter =
+                viewportPos.z > 0f &&
+                Vector2.Distance(
+                    new Vector2(viewportPos.x, viewportPos.y),
+                    new Vector2(0.5f, 0.5f)) <= 0.22f;
 
-            if (forwardDepth <= doubleClickRelocationDepth)
+            if (forwardDepth <= doubleClickRelocationDepth && isNearCenter)
                 BeginDoubleClickRelocation(clickedGroup);
             else
-                BeginCentering(clickedGroup);
+                BeginCentering(clickedGroup, clickedPart);
             return true;
         }
 
@@ -328,6 +393,18 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
     private void BeginDoubleClickRelocation(AssemblyGroup group) {
         if (group == null || group.Body == null || playerCamera == null)
             return;
+
+        if (useImpulseRelocation) {
+            dragging = false;
+            rotating = false;
+            pulling = false;
+            didSnapThisHold = false;
+            hasRequestedPose = false;
+            if (lastCenteredGroup == group)
+                lastCenteredGroup = null;
+            PushGroupAway(group);
+            return;
+        }
 
         float radius = GetGroupRadius(group);
         List<Bounds> reservedBounds = new List<Bounds>();
@@ -353,6 +430,7 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
         centeringTargetPosition = relocationTarget;
         activeDisplacements.Clear();
         centeringStartTime = Time.unscaledTime;
+        centeringIsRelocation = true;
         centering = true;
         hasRequestedPose = false;
     }
@@ -411,7 +489,7 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
         return false;
     }
 
-    private void BeginCentering(AssemblyGroup group) {
+    private void BeginCentering(AssemblyGroup group, AssemblyPart clickedPart = null) {
         if (group == null || group.Body == null || playerCamera == null)
             return;
 
@@ -421,7 +499,7 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
         didSnapThisHold = false;
 
         selectedGroup = group;
-        selectedPart = group.RootPart;
+        selectedPart = clickedPart != null ? clickedPart : group.RootPart;
         selectedConnection = null;
         GrabSelected();
 
@@ -430,6 +508,16 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
         centeringTargetPosition =
             playerCamera.transform.position +
             playerCamera.transform.forward * minDistance;
+
+        if (useImpulseRelocation) {
+            PushObstructionsAway(group, centeringTargetPosition);
+            activeDisplacements.Clear();
+            centeringStartTime = Time.unscaledTime;
+            centeringIsRelocation = false;
+            centering = true;
+            hasRequestedPose = false;
+            return;
+        }
 
         if (!TryPlanDisplacements(group, centeringTargetPosition,
                 out List<DisplacementPlan> plans)) {
@@ -446,6 +534,7 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
             SetGroupGrabbed(plan.Group, true);
 
         centeringStartTime = Time.unscaledTime;
+        centeringIsRelocation = false;
         centering = true;
         hasRequestedPose = false;
     }
@@ -598,12 +687,80 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
         return true;
     }
 
-    private void FinishCentering() {
+    private void PushObstructionsAway(AssemblyGroup centeredGroup, Vector3 targetPosition) {
+        List<AssemblyGroup> toPush = new List<AssemblyGroup>();
+
+        if (lastCenteredGroup != null &&
+            lastCenteredGroup != centeredGroup &&
+            lastCenteredGroup.Body != null) {
+            float prevDepth = Vector3.Dot(
+                lastCenteredGroup.transform.position - playerCamera.transform.position,
+                playerCamera.transform.forward);
+            if (prevDepth <= doubleClickRelocationDepth + 0.8f)
+                toPush.Add(lastCenteredGroup);
+        }
+
+        Collider[] overlaps = Physics.OverlapSphere(
+            targetPosition, obstructionDetectionRadius);
+        foreach (Collider overlap in overlaps) {
+            if (overlap == null)
+                continue;
+
+            AssemblyGroup blocker = assemblySystem.GetGroupFromCollider(overlap);
+            if (blocker == null || blocker == centeredGroup ||
+                blocker.Body == null || toPush.Contains(blocker))
+                continue;
+
+            toPush.Add(blocker);
+        }
+
+        foreach (AssemblyGroup blocker in toPush)
+            PushGroupAway(blocker);
+    }
+
+    private void PushGroupAway(AssemblyGroup group) {
+        if (group == null || group.Body == null || playerCamera == null)
+            return;
+
+        Transform camT = playerCamera.transform;
+        Vector3 spread =
+            camT.right * UnityEngine.Random.Range(-0.55f, 0.55f) +
+            camT.up * UnityEngine.Random.Range(-0.35f, 0.35f);
+        Vector3 pushDir = (camT.forward + spread).normalized;
+        Vector3 pushLinear = pushDir * doubleClickPushSpeed;
+        Vector3 pushAngular = UnityEngine.Random.onUnitSphere * doubleClickPushAngularSpeed;
+
+        group.Body.position = group.transform.position;
+        group.Body.rotation = group.transform.rotation;
+
+        if (group.ZeroGravity != null && group.ZeroGravity.IsGrabbed) {
+            group.ZeroGravity.SetGrabbed(false, pushLinear, pushAngular);
+        }
+        else {
+            group.Body.isKinematic = false;
+            group.Body.ResetInertiaTensor();
+            group.Body.linearVelocity = pushLinear;
+            group.Body.angularVelocity = pushAngular;
+            group.Body.WakeUp();
+        }
+    }
+
+    private void FinishCentering(bool completed = true) {
+        AssemblyPart centeredPart = selectedPart;
+        AssemblyGroup centeredGroup = selectedGroup;
+        bool shouldNotifyCentered = completed && !centeringIsRelocation && centeredPart != null;
+
         centering = false;
+        centeringIsRelocation = false;
         foreach (DisplacementPlan plan in activeDisplacements)
             SetGroupGrabbed(plan.Group, false);
         activeDisplacements.Clear();
-        ReleaseSelected();
+        ReleaseSelected(false);
+
+        if (shouldNotifyCentered) {
+            lastCenteredGroup = centeredGroup;
+            PartCentered?.Invoke(centeredPart);
+        }
     }
 
     private static void SetGroupGrabbed(AssemblyGroup group, bool grabbed) {
@@ -767,6 +924,7 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
     }
 
     private void BeginPull(Mouse mouse) {
+        if (IsPointerOverUI()) return;
         if (!TryGetHit(mouse, out RaycastHit hit)) return;
         AssemblyPart part = hit.collider.GetComponentInParent<AssemblyPart>();
         if (part == null) return;
@@ -824,9 +982,13 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
     }
 
     private void BeginRotate(Mouse mouse) {
+        if (IsPointerOverUI()) return;
         if (!TryGetHit(mouse, out RaycastHit hit)) return;
         selectedGroup = assemblySystem.GetGroupFromCollider(hit.collider);
         if (selectedGroup == null || selectedGroup.Body == null) return;
+        selectedPart = hit.collider.GetComponentInParent<AssemblyPart>();
+        if (selectedPart != null)
+            PartSelected?.Invoke(selectedPart);
         GrabSelected();
         Vector2 pointer = Pointer(mouse);
         Vector3 objectScreenPosition =
@@ -839,6 +1001,7 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
             minDistance, maxDistance);
         requestedRotation = selectedGroup.transform.rotation;
         requestedPosition = selectedGroup.transform.position;
+        ResetInertiaTracker(selectedGroup.transform);
         hasRequestedPose = true;
         rotating = true;
     }
@@ -877,22 +1040,50 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
         }
     }
 
-    private void ReleaseSelected() {
+    private void ResetInertiaTracker(Transform target) {
+        trackedLinearVelocity = Vector3.zero;
+        trackedAngularVelocity = Vector3.zero;
+        if (target != null) {
+            lastTrackedPosition = target.position;
+            lastTrackedRotation = target.rotation;
+            hasLastTrackedPose = true;
+        }
+        else {
+            hasLastTrackedPose = false;
+        }
+    }
+
+    private void ReleaseSelected(bool applyInertia = false) {
         if (selectedGroup != null && selectedGroup.Body != null) {
+            Vector3 releaseLinear = Vector3.zero;
+            Vector3 releaseAngular = Vector3.zero;
+            if (applyInertia && enableReleaseInertia) {
+                releaseLinear = Vector3.ClampMagnitude(
+                    trackedLinearVelocity * linearInertiaMultiplier,
+                    maxReleaseLinearSpeed);
+                releaseAngular = Vector3.ClampMagnitude(
+                    trackedAngularVelocity * angularInertiaMultiplier,
+                    maxReleaseAngularSpeed);
+            }
+
             selectedGroup.Body.position = selectedGroup.transform.position;
             selectedGroup.Body.rotation = selectedGroup.transform.rotation;
-            selectedGroup.Body.isKinematic = false;
-            selectedGroup.Body.ResetInertiaTensor();
-            selectedGroup.Body.linearVelocity = Vector3.zero;
-            selectedGroup.Body.angularVelocity = Vector3.zero;
-            selectedGroup.Body.WakeUp();
-            if (selectedGroup.ZeroGravity != null)
-                selectedGroup.ZeroGravity.SetGrabbed(false);
+            if (selectedGroup.ZeroGravity != null) {
+                selectedGroup.ZeroGravity.SetGrabbed(false, releaseLinear, releaseAngular);
+            }
+            else {
+                selectedGroup.Body.isKinematic = false;
+                selectedGroup.Body.ResetInertiaTensor();
+                selectedGroup.Body.linearVelocity = releaseLinear;
+                selectedGroup.Body.angularVelocity = releaseAngular;
+                selectedGroup.Body.WakeUp();
+            }
         }
 
         selectedGroup = null;
         selectedPart = null;
         hasRequestedPose = false;
+        ResetInertiaTracker(null);
     }
 
     private void UpdateCursorInteractionState(Mouse mouse) {
@@ -905,6 +1096,11 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
     }
 
     private void UpdateHoverHighlight(Mouse mouse, bool alt, bool ctrl) {
+        if (IsPointerOverUI()) {
+            SetHoveredGroup(null);
+            return;
+        }
+
         if (mouse.leftButton.isPressed || mouse.rightButton.isPressed) {
             SetHoveredGroup(null);
             return;
@@ -953,11 +1149,17 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
         return cursorController != null ? cursorController.PointerPosition : mouse.position.ReadValue();
     }
 
+    private static bool IsPointerOverUI() {
+        return EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+    }
+
     private void OnDisable() {
         SetHoveredGroup(null);
         if (cursorController != null)
             cursorController.SetLeftInteraction(false);
         centering = false;
+        centeringIsRelocation = false;
+        lastCenteredGroup = null;
         InvalidateLastClick();
         dragging = rotating = pulling = false;
         foreach (DisplacementPlan plan in activeDisplacements)

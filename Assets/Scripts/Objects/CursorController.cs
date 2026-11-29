@@ -61,10 +61,11 @@ public class CursorController : MonoBehaviour {
     }
 
     private void OnDisable() {
+        bool wasAnchored = isAnchored;
         leftInteractionActive = false;
         isAnchored = false;
 
-        if (mouse != null)
+        if (wasAnchored && mouse != null)
             mouse.WarpCursorPosition(savedPosition);
 
         Cursor.lockState = CursorLockMode.None;
