@@ -16,8 +16,7 @@ public class ZeroGravityObject : MonoBehaviour {
     [Header("Initial Rotation")] [SerializeField]
     private bool enableInitialRotation = true;
 
-    [SerializeField]
-    private bool randomizeInitialRotation = true;
+    [SerializeField] private bool randomizeInitialRotation = true;
 
     [Tooltip("Used when random initial rotation is disabled. Values are degrees per second in local space.")]
     [SerializeField]
@@ -59,13 +58,26 @@ public class ZeroGravityObject : MonoBehaviour {
     [Tooltip("Maximum acceleration applied by camera repulsion.")] [SerializeField, Min(0f)]
     private float maxCameraRepulsionAcceleration = 20f;
 
+    [Header("Camera Repulsion Audio")]
+    [Tooltip("Optional EventAudioPlayer on this object. If empty, the component is found automatically.")]
+    [SerializeField]
+    private EventAudioPlayer cameraRepulsionAudio;
+
+    [Tooltip("Penetration depth at which the camera proximity sound reaches its maximum volume.")]
+    [SerializeField, Min(0.01f)]
+    private float cameraAudioMaxPenetration = 0.5f;
+
+    [SerializeField] private AnimationCurve cameraAudioVolumeCurve =
+        AnimationCurve.Linear(0f, 0.15f, 1f, 1f);
+
     [Tooltip(
         "Maximum speed allowed while the object is inside the camera safety zone. This lets camera repulsion overcome the normal linear speed limit.")]
     [SerializeField, Min(0.01f)]
     private float cameraRepulsionMaxSpeed = 2.5f;
 
-    [Header("Player Sphere & Orbit")]
-    [SerializeField] private bool usePlayerSphereBounds = false;
+    [Header("Player Sphere & Orbit")] [SerializeField]
+    private bool usePlayerSphereBounds = false;
+
     [SerializeField, Min(0.5f)] private float outerSphereRadius = 5.2f;
     [SerializeField, Min(0f)] private float outerSphereSpring = 6.5f;
     [SerializeField] private float orbitTangentialSpeed = 0.45f;
@@ -95,6 +107,7 @@ public class ZeroGravityObject : MonoBehaviour {
     private Vector3 restPosition;
     private bool isGrabbed;
     private bool rotationPermanentlyStopped;
+    private bool wasInsideCameraSafetyZone;
     private Vector3 currentWanderDirection;
     private float nextWanderChangeTime;
 
@@ -180,6 +193,9 @@ public class ZeroGravityObject : MonoBehaviour {
 
     private void Awake() {
         rb = GetComponent<Rigidbody>();
+
+        if (cameraRepulsionAudio == null)
+            cameraRepulsionAudio = GetComponent<EventAudioPlayer>();
 
         if (playerCamera == null)
             playerCamera = Camera.main;
@@ -421,14 +437,31 @@ public class ZeroGravityObject : MonoBehaviour {
     }
 
     private void ApplyCameraRepulsion() {
-        if (playerCamera == null)
+        if (playerCamera == null) {
+            wasInsideCameraSafetyZone = false;
             return;
+        }
 
         Vector3 awayFromCamera = rb.position - playerCamera.transform.position;
         float distance = awayFromCamera.magnitude;
 
-        if (distance >= minimumCameraDistance)
+        if (distance >= minimumCameraDistance) {
+            wasInsideCameraSafetyZone = false;
             return;
+        }
+
+        float penetration = minimumCameraDistance - distance;
+
+        if (!wasInsideCameraSafetyZone) {
+            float normalizedPenetration = Mathf.Clamp01(
+                penetration / cameraAudioMaxPenetration);
+
+            float volumeMultiplier = Mathf.Clamp01(
+                cameraAudioVolumeCurve.Evaluate(normalizedPenetration));
+
+            cameraRepulsionAudio?.PlayOneShot(volumeMultiplier);
+            wasInsideCameraSafetyZone = true;
+        }
 
         Vector3 direction;
 
@@ -441,7 +474,6 @@ public class ZeroGravityObject : MonoBehaviour {
             direction = playerCamera.transform.forward;
         }
 
-        float penetration = minimumCameraDistance - distance;
         float acceleration = Mathf.Min(
             penetration * cameraRepulsionStrength,
             maxCameraRepulsionAcceleration
@@ -506,8 +538,8 @@ public class ZeroGravityObject : MonoBehaviour {
 
             if (updateRestPositionOnRelease)
                 restPosition = rb.position;
-        currentWanderDirection = Vector3.zero;
-        nextWanderChangeTime = Time.time + Random.Range(wanderIntervalMin, wanderIntervalMax);
+            currentWanderDirection = Vector3.zero;
+            nextWanderChangeTime = Time.time + Random.Range(wanderIntervalMin, wanderIntervalMax);
         }
     }
 
@@ -690,6 +722,7 @@ public class ZeroGravityObject : MonoBehaviour {
         maxCameraRepulsionAcceleration =
             Mathf.Max(0f, maxCameraRepulsionAcceleration);
         cameraRepulsionMaxSpeed = Mathf.Max(0.01f, cameraRepulsionMaxSpeed);
+        cameraAudioMaxPenetration = Mathf.Max(0.01f, cameraAudioMaxPenetration);
 
         solverIterations = Mathf.Max(1, solverIterations);
         solverVelocityIterations = Mathf.Max(1, solverVelocityIterations);

@@ -63,13 +63,12 @@ public sealed class EventAudioPlayer : MonoBehaviour {
         UpdateLoopVariation();
     }
 
-    // Uses the normal EventAudioPlayer volume behavior.
+    // Call when an event occurs.
     public void PlayOneShot() {
         PlayOneShot(1f);
     }
 
-    // volumeMultiplier lets the calling event scale this playback's volume.
-    // Random volume variation is applied on top of this multiplier.
+    // Call when an event occurs with an additional volume multiplier.
     public void PlayOneShot(float volumeMultiplier) {
         if (mode != PlaybackMode.OneShot)
             return;
@@ -92,7 +91,6 @@ public sealed class EventAudioPlayer : MonoBehaviour {
         audioSource.pitch = randomPitch
             ? Random.Range(pitchMin, pitchMax)
             : 1f;
-
         float baseVolume = randomVolume
             ? Random.Range(volumeMin, volumeMax)
             : 1f;
