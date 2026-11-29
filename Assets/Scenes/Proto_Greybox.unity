@@ -23713,9 +23713,12 @@ MonoBehaviour:
   angularInertiaMultiplier: 0.65
   maxReleaseLinearSpeed: 5.5
   maxReleaseAngularSpeed: 3.5
-  separationThreshold: 0.4
+  separationThreshold: 1
   separationImpulse: 10
-  disconnectionDelay: 0.4
+  disconnectionDelay: 0.05
+  maxPullVibrationPosition: 0.015
+  maxPullVibrationAngle: 10
+  pullVibrationFrequency: 24
   connectionSuccessAudio: {fileID: 97839663}
   connectionFailureAudio: {fileID: 1458351763}
   disconnectionSuccessAudio: {fileID: 1401940149}

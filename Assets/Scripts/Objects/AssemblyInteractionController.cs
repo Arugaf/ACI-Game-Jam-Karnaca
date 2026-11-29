@@ -37,6 +37,12 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
 
     [SerializeField, Min(0f)] private float disconnectionDelay = 0.15f;
 
+    [Header("Pull Vibration")] [SerializeField, Min(0f)]
+    private float maxPullVibrationPosition = 0.015f;
+
+    [SerializeField, Min(0f)] private float maxPullVibrationAngle = 2f;
+    [SerializeField, Min(0f)] private float pullVibrationFrequency = 24f;
+
     [Header("Assembly Audio")] [SerializeField]
     private EventAudioPlayer connectionSuccessAudio;
 
@@ -57,6 +63,12 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
     private AssemblyConnection pendingDisconnection;
     private Vector3 pendingDisconnectionDirection;
     private Vector3 pendingDisconnectionPoint;
+    private Vector3 pullVibrationBaseLocalPosition;
+    private Quaternion pullVibrationBaseLocalRotation;
+    private Vector3 pullVibrationPositionAxis;
+    private Vector3 pullVibrationRotationAxis;
+    private float pullVibrationPhase;
+    private bool pullVibrationActive;
     private float dragDistance;
     private Vector2 screenOffset;
     private Vector2 pullStartPointer;
@@ -216,6 +228,7 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
             pulling = false;
             didSnapThisHold = false;
             StopDisconnectionAttemptAudio();
+            StopPullVibration();
             ReleaseSelected(applyLinearInertia);
         }
 
@@ -989,6 +1002,7 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
         selectedConnection = FindConnectionAtPart(part);
         if (selectedConnection == null) return;
 
+        BeginPullVibration();
         disconnectionAttemptLoopAudio?.BeginLoop();
 
         GrabSelected();
@@ -1008,8 +1022,13 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
         Vector3 current = playerCamera.ScreenToWorldPoint(
             new Vector3(pointer.x, pointer.y, pullPlaneDepth));
         Vector3 offset = current - pullStartWorld;
+        float pullStrength = Mathf.Clamp01(
+            offset.magnitude / Mathf.Max(0.0001f, separationThreshold));
+        UpdatePullVibration(pullStrength);
+
         if (offset.magnitude < separationThreshold) return;
 
+        StopPullVibration();
         pendingDisconnection = selectedConnection;
         pendingDisconnectionDirection = offset.normalized;
         pendingDisconnectionPoint = pullStartWorld;
@@ -1036,6 +1055,7 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
 
         disconnectionPending = false;
         pendingDisconnection = null;
+        StopPullVibration();
 
         // The selected group was kinematic while held. Return it to dynamic
         // mode before the graph split so the system can calculate point
@@ -1051,6 +1071,65 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
 
         selectedConnection = null;
         ReleaseSelected();
+    }
+
+    private void BeginPullVibration() {
+        StopPullVibration();
+
+        if (selectedPart == null)
+            return;
+
+        Transform partTransform = selectedPart.transform;
+        pullVibrationBaseLocalPosition = partTransform.localPosition;
+        pullVibrationBaseLocalRotation = partTransform.localRotation;
+
+        pullVibrationPositionAxis = UnityEngine.Random.onUnitSphere;
+        pullVibrationRotationAxis = UnityEngine.Random.onUnitSphere;
+        pullVibrationPhase = UnityEngine.Random.Range(0f, Mathf.PI * 2f);
+        pullVibrationActive = true;
+    }
+
+    private void UpdatePullVibration(float strength) {
+        if (!pullVibrationActive || selectedPart == null)
+            return;
+
+        Transform partTransform = selectedPart.transform;
+        float intensity = Mathf.Clamp01(strength);
+        float phase = Time.unscaledTime * pullVibrationFrequency *
+            Mathf.PI * 2f + pullVibrationPhase;
+
+        // Several incommensurate oscillations make the movement feel less
+        // mechanical while keeping its amplitude tied to the pull strength.
+        float waveA = Mathf.Sin(phase);
+        float waveB = Mathf.Sin(phase * 1.37f + 1.1f);
+        float waveC = Mathf.Sin(phase * 0.73f + 2.4f);
+
+        Vector3 positionWave = new Vector3(waveA, waveB, waveC);
+        Vector3 rotationWave = new Vector3(waveB, waveC, waveA);
+
+        partTransform.localPosition = pullVibrationBaseLocalPosition +
+                                      Vector3.Scale(positionWave, pullVibrationPositionAxis) *
+                                      (maxPullVibrationPosition * intensity);
+
+        Vector3 rotationOffset = Vector3.Scale(
+                                     rotationWave, pullVibrationRotationAxis) *
+                                 (maxPullVibrationAngle * intensity);
+
+        partTransform.localRotation = pullVibrationBaseLocalRotation *
+                                      Quaternion.Euler(rotationOffset);
+    }
+
+    private void StopPullVibration() {
+        if (!pullVibrationActive)
+            return;
+
+        if (selectedPart != null) {
+            Transform partTransform = selectedPart.transform;
+            partTransform.localPosition = pullVibrationBaseLocalPosition;
+            partTransform.localRotation = pullVibrationBaseLocalRotation;
+        }
+
+        pullVibrationActive = false;
     }
 
     private void StopDisconnectionAttemptAudio() {
@@ -1246,6 +1325,7 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
         InvalidateLastClick();
         dragging = rotating = pulling = false;
         StopDisconnectionAttemptAudio();
+        StopPullVibration();
         if (disconnectionPending) {
             disconnectionPending = false;
             pendingDisconnection = null;
