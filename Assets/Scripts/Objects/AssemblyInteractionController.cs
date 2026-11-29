@@ -22,8 +22,9 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
     [SerializeField, Min(0.001f)] private float scrollSensitivity = 0.5f;
     [SerializeField] private float rotationSensitivity = 0.2f;
 
-    [Header("Release Inertia")]
-    [SerializeField] private bool enableReleaseInertia = true;
+    [Header("Release Inertia")] [SerializeField]
+    private bool enableReleaseInertia = true;
+
     [SerializeField, Min(0f)] private float linearInertiaMultiplier = 0.85f;
     [SerializeField, Min(0f)] private float angularInertiaMultiplier = 0.65f;
     [SerializeField, Min(0f)] private float maxReleaseLinearSpeed = 5.5f;
@@ -34,12 +35,28 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
 
     [SerializeField, Min(0f)] private float separationImpulse = 3f;
 
+    [SerializeField, Min(0f)] private float disconnectionDelay = 0.15f;
+
+    [Header("Assembly Audio")] [SerializeField]
+    private EventAudioPlayer connectionSuccessAudio;
+
+    [SerializeField] private EventAudioPlayer connectionFailureAudio;
+
+    [SerializeField] private EventAudioPlayer disconnectionSuccessAudio;
+
+    [SerializeField] private EventAudioPlayer disconnectionAttemptLoopAudio;
+
     private AssemblyGroup selectedGroup;
     private AssemblyPart selectedPart;
     private AssemblyConnection selectedConnection;
     private bool dragging;
     private bool rotating;
     private bool pulling;
+    private bool disconnectionPending;
+    private float disconnectionDelayRemaining;
+    private AssemblyConnection pendingDisconnection;
+    private Vector3 pendingDisconnectionDirection;
+    private Vector3 pendingDisconnectionPoint;
     private float dragDistance;
     private Vector2 screenOffset;
     private Vector2 pullStartPointer;
@@ -56,8 +73,9 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
     private bool didSnapThisHold;
     private AssemblyGroup hoveredGroup;
 
-    [Header("Double click")]
-    [SerializeField, Min(0.05f)] private float doubleClickInterval = 0.3f;
+    [Header("Double click")] [SerializeField, Min(0.05f)]
+    private float doubleClickInterval = 0.3f;
+
     [SerializeField, Min(0.05f)] private float centerMoveDuration = 0.4f;
     [SerializeField, Min(0f)] private float clickMovementThreshold = 10f;
     [SerializeField, Min(0.01f)] private float doubleClickRelocationDepth = 1.5f;
@@ -65,8 +83,9 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
     [SerializeField, Min(0f)] private float doubleClickPushSpeed = 3.2f;
     [SerializeField, Min(0f)] private float doubleClickPushAngularSpeed = 1.1f;
 
-    [Header("Automatic obstruction relocation")]
-    [SerializeField, Min(0.01f)] private float obstructionDetectionRadius = 1.5f;
+    [Header("Automatic obstruction relocation")] [SerializeField, Min(0.01f)]
+    private float obstructionDetectionRadius = 1.5f;
+
     [SerializeField, Min(0.01f)] private float displacedObjectDistance = 3f;
     [SerializeField, Min(0f)] private float placementPadding = 0.15f;
     [SerializeField, Range(0f, 0.45f)] private float viewportMargin = 0.08f;
@@ -86,6 +105,7 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
     private Vector3 centeringStartPosition;
     private Quaternion centeringStartRotation;
     private Vector3 centeringTargetPosition;
+
     private readonly List<DisplacementPlan> activeDisplacements =
         new List<DisplacementPlan>();
 
@@ -106,6 +126,19 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
     }
 
     private void Update() {
+        if (disconnectionPending) {
+            disconnectionDelayRemaining -= Time.deltaTime;
+            if (disconnectionDelayRemaining <= 0f)
+                CompletePendingDisconnection();
+
+            if (disconnectionPending) {
+                Mouse pendingMouse = Mouse.current;
+                if (pendingMouse != null)
+                    UpdateCursorInteractionState(pendingMouse);
+                return;
+            }
+        }
+
         Mouse mouse = Mouse.current;
         Keyboard keyboard = Keyboard.current;
         if (mouse == null || keyboard == null || playerCamera == null || assemblySystem == null)
@@ -182,6 +215,7 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
             dragging = false;
             pulling = false;
             didSnapThisHold = false;
+            StopDisconnectionAttemptAudio();
             ReleaseSelected(applyLinearInertia);
         }
 
@@ -244,6 +278,7 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
 
                 FinishCentering(true);
             }
+
             return;
         }
 
@@ -640,7 +675,7 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
                         continue;
 
                     Vector3 candidate = ray.origin +
-                        ray.direction * (forwardDepth / rayForwardDot);
+                                        ray.direction * (forwardDepth / rayForwardDot);
                     if (ring == 1)
                         candidate += playerCamera.transform.forward * objectRadius;
 
@@ -684,6 +719,7 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
             if (candidateBounds.Intersects(reserved))
                 return false;
         }
+
         return true;
     }
 
@@ -837,8 +873,15 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
         AssemblyGroup movingGroup = selectedGroup;
 
         if (!assemblySystem.TryGetSnapCandidate(
-                movingGroup, out AssemblySocket movingSocket, out AssemblySocket targetSocket))
+                movingGroup, out AssemblySocket movingSocket, out AssemblySocket targetSocket)) {
+            // A failed snap search is an audible attempt only when at least
+            // one socket pair from different physical groups is within range.
+            // EventAudioPlayer owns the cooldown, not this controller.
+            if (assemblySystem.HasNearbySocketPair(movingGroup))
+                connectionFailureAudio?.PlayOneShot();
+
             return;
+        }
 
         AssemblyPart targetPart = targetSocket.GetComponentInParent<AssemblyPart>();
         AssemblyGroup targetGroup = assemblySystem.GetGroup(targetPart);
@@ -896,9 +939,18 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
 
         if (!assemblySystem.TryCreateConnection(
                 movingSocket, targetSocket, out _)) {
-            Debug.LogWarning("[ASSEMBLY DIAG][SNAP FAILED] TryCreateConnection returned false.", movingGroup);
+            // The EventAudioPlayer's own cooldown prevents rapid repetition
+            // while Alt+LMB remains held.
+            connectionFailureAudio?.PlayOneShot();
+
+            Debug.LogWarning(
+                "[ASSEMBLY DIAG][SNAP FAILED] TryCreateConnection returned false.",
+                movingGroup);
+
             return;
         }
+
+        connectionSuccessAudio?.PlayOneShot();
 
         Debug.Log(
             $"[ASSEMBLY DIAG][SNAP AFTER MERGE] " +
@@ -937,6 +989,8 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
         selectedConnection = FindConnectionAtPart(part);
         if (selectedConnection == null) return;
 
+        disconnectionAttemptLoopAudio?.BeginLoop();
+
         GrabSelected();
         Vector2 pointer = Pointer(mouse);
         pullStartPointer = pointer;
@@ -956,22 +1010,51 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
         Vector3 offset = current - pullStartWorld;
         if (offset.magnitude < separationThreshold) return;
 
-        AssemblyConnection edge = selectedConnection;
-        Vector3 direction = offset.normalized;
-        Vector3 point = pullStartWorld;
+        pendingDisconnection = selectedConnection;
+        pendingDisconnectionDirection = offset.normalized;
+        pendingDisconnectionPoint = pullStartWorld;
         pulling = false;
+
+        // The sound event is emitted immediately when the separation
+        // threshold is reached; the physical graph split follows after a delay.
+        StopDisconnectionAttemptAudio();
+        disconnectionSuccessAudio?.PlayOneShot();
+
+        disconnectionPending = true;
+        disconnectionDelayRemaining = disconnectionDelay;
+        if (disconnectionDelayRemaining <= 0f)
+            CompletePendingDisconnection();
+    }
+
+    private void CompletePendingDisconnection() {
+        if (!disconnectionPending)
+            return;
+
+        AssemblyConnection edge = pendingDisconnection;
+        Vector3 direction = pendingDisconnectionDirection;
+        Vector3 point = pendingDisconnectionPoint;
+
+        disconnectionPending = false;
+        pendingDisconnection = null;
 
         // The selected group was kinematic while held. Return it to dynamic
         // mode before the graph split so the system can calculate point
         // velocities and apply the separation impulses.
-        if (selectedGroup.Body != null)
+        if (selectedGroup != null && selectedGroup.Body != null)
             selectedGroup.Body.isKinematic = false;
-        if (selectedGroup.ZeroGravity != null)
+        if (selectedGroup != null && selectedGroup.ZeroGravity != null)
             selectedGroup.ZeroGravity.SetGrabbed(false);
 
-        assemblySystem.TryBreakConnection(edge, direction, point, separationImpulse);
+        if (edge != null && assemblySystem != null)
+            assemblySystem.TryBreakConnection(
+                edge, direction, point, separationImpulse);
+
         selectedConnection = null;
         ReleaseSelected();
+    }
+
+    private void StopDisconnectionAttemptAudio() {
+        disconnectionAttemptLoopAudio?.EndLoop();
     }
 
     private AssemblyConnection FindConnectionAtPart(AssemblyPart part) {
@@ -1090,8 +1173,8 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
         if (cursorController == null)
             return;
 
-        bool leftInteraction = centering || pulling ||
-            (mouse != null && mouse.leftButton.isPressed && dragging);
+        bool leftInteraction = centering || pulling || disconnectionPending ||
+                               (mouse != null && mouse.leftButton.isPressed && dragging);
         cursorController.SetLeftInteraction(leftInteraction);
     }
 
@@ -1162,6 +1245,16 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
         lastCenteredGroup = null;
         InvalidateLastClick();
         dragging = rotating = pulling = false;
+        StopDisconnectionAttemptAudio();
+        if (disconnectionPending) {
+            disconnectionPending = false;
+            pendingDisconnection = null;
+            if (selectedGroup != null && selectedGroup.ZeroGravity != null)
+                selectedGroup.ZeroGravity.SetGrabbed(false);
+            else if (selectedGroup != null && selectedGroup.Body != null)
+                selectedGroup.Body.isKinematic = false;
+        }
+
         foreach (DisplacementPlan plan in activeDisplacements)
             SetGroupGrabbed(plan.Group, false);
         activeDisplacements.Clear();

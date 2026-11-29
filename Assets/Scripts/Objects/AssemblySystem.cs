@@ -122,6 +122,46 @@ public sealed class AssemblySystem : MonoBehaviour {
         return TryCreateConnection(socketA, socketB, out created);
     }
 
+
+    public bool HasNearbySocketPair(AssemblyGroup movingGroup) {
+        if (movingGroup == null)
+            return false;
+
+        List<AssemblySocket> movingSockets = GetSocketsInGroup(movingGroup);
+
+        foreach (AssemblySocket source in movingSockets) {
+            if (source == null)
+                continue;
+
+            foreach (AssemblyPart part in parts) {
+                if (part == null)
+                    continue;
+
+                AssemblyGroup otherGroup = GetGroup(part);
+
+                if (otherGroup == null || otherGroup == movingGroup)
+                    continue;
+
+                foreach (AssemblySocket target in part.Sockets) {
+                    if (target == null)
+                        continue;
+
+                    float distance = Vector3.Distance(
+                        source.Position, target.Position);
+
+                    float allowedDistance = Mathf.Min(
+                        source.SnapDistance, target.SnapDistance);
+
+                    if (distance <= allowedDistance)
+                        return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+
     public bool TryCreateConnection(
         AssemblySocket movingSocket,
         AssemblySocket targetSocket,
@@ -469,6 +509,7 @@ public sealed class AssemblySystem : MonoBehaviour {
                                 $"Target='{target.name}' reason=OCCUPIED " +
                                 $"SourceOccupied={source.IsOccupied} TargetOccupied={target.IsOccupied}");
                         }
+
                         continue;
                     }
 
@@ -483,6 +524,7 @@ public sealed class AssemblySystem : MonoBehaviour {
                                 $"Target='{target.name}' reason=TOO_FAR " +
                                 $"Distance={distance:F4} Allowed={allowed:F4}");
                         }
+
                         continue;
                     }
 
@@ -497,6 +539,7 @@ public sealed class AssemblySystem : MonoBehaviour {
                                 $"Angle={Vector3.Angle(source.Forward, -target.Forward):F2} " +
                                 $"AllowedAngle={Mathf.Min(source.MaxAngleError, target.MaxAngleError):F2}");
                         }
+
                         continue;
                     }
 
@@ -515,6 +558,7 @@ public sealed class AssemblySystem : MonoBehaviour {
                                 $"Distance={distance:F4} MovingGroup='{movingGroup.name}' " +
                                 $"TargetGroup='{otherGroup.name}'");
                         }
+
                         continue;
                     }
 
