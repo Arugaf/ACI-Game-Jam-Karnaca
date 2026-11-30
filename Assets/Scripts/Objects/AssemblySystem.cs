@@ -31,6 +31,50 @@ public sealed class AssemblySystem : MonoBehaviour {
     public event Action<AssemblyConnection> ConnectionCreated;
     public event Action<AssemblyConnection> ConnectionBroken;
 
+    public bool IsFullyAssembled {
+        get {
+            if (parts.Count == 0)
+                return false;
+
+            AssemblyPart start = null;
+
+            foreach (AssemblyPart part in parts) {
+                if (part != null) {
+                    start = part;
+                    break;
+                }
+            }
+
+            if (start == null)
+                return false;
+
+            HashSet<AssemblyPart> visited = new HashSet<AssemblyPart>();
+            Queue<AssemblyPart> queue = new Queue<AssemblyPart>();
+
+            queue.Enqueue(start);
+            visited.Add(start);
+
+            while (queue.Count > 0) {
+                AssemblyPart current = queue.Dequeue();
+
+                foreach (AssemblyConnection connection in connections) {
+                    if (connection == null)
+                        continue;
+
+                    AssemblyPart next = connection.Other(current);
+
+                    if (next == null || visited.Contains(next))
+                        continue;
+
+                    visited.Add(next);
+                    queue.Enqueue(next);
+                }
+            }
+
+            return visited.Count == parts.Count;
+        }
+    }
+
     private void Awake() {
         realityManager = FindAnyObjectByType<RealityManager>();
         AssemblyPart[] found =
@@ -239,7 +283,8 @@ public sealed class AssemblySystem : MonoBehaviour {
 
         AssemblyPart movingPart = movingSocket.GetComponentInParent<AssemblyPart>();
         AssemblyPart targetPart = targetSocket.GetComponentInParent<AssemblyPart>();
-        if (requireRepairedToConnect && !allowUnrepaired && (!IsPartRepaired(movingPart) || !IsPartRepaired(targetPart)))
+        if (requireRepairedToConnect && !allowUnrepaired &&
+            (!IsPartRepaired(movingPart) || !IsPartRepaired(targetPart)))
             return false;
 
         AssemblyGroup movingGroup = GetGroup(movingPart);
@@ -439,6 +484,7 @@ public sealed class AssemblySystem : MonoBehaviour {
             movingBody.linearVelocity = Vector3.zero;
             movingBody.angularVelocity = Vector3.zero;
         }
+
         movingBody.detectCollisions = false;
         movingBody.isKinematic = true;
 

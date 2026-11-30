@@ -214,6 +214,11 @@ namespace Proto {
                 Keyboard.current.escapeKey.wasPressedThisFrame) {
                 dictionaryBoard.Toggle();
             }
+            
+            if (repairedCount >= 4 && assemblySystem.IsFullyAssembled && victoryRoot != null) {
+                victoryRoot.SetActive(true);
+                inputRouter?.SetMode(ProtoControlMode.Dictionary);
+            }
         }
 
         public void ShowToast(string message) {
@@ -379,7 +384,7 @@ namespace Proto {
             if (part != null)
                 ShowToast($"[REPAIRED] {part.PartTitle} ({repairedCount} / 4)");
 
-            if (repairedCount >= 4 && victoryRoot != null) {
+            if (repairedCount >= 4 && assemblySystem.IsFullyAssembled && victoryRoot != null) {
                 victoryRoot.SetActive(true);
                 inputRouter?.SetMode(ProtoControlMode.Dictionary);
             }

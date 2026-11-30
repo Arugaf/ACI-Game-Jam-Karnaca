@@ -29,7 +29,8 @@ public class FreeLookCamera : MonoBehaviour {
         Vector2 delta = mouse.delta.ReadValue();
 
         yaw += delta.x * sensitivity;
-        pitch = Mathf.Clamp(pitch - delta.y * sensitivity, minPitch, maxPitch);
+        // pitch = Mathf.Clamp(pitch - delta.y * sensitivity, minPitch, maxPitch);
+        pitch -= delta.y * sensitivity;
 
         transform.rotation =
             Quaternion.AngleAxis(yaw, Vector3.up) *

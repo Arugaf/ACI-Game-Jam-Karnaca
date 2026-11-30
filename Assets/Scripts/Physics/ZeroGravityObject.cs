@@ -489,31 +489,31 @@ public class ZeroGravityObject : MonoBehaviour {
     /// When locked, the body stays kinematic unless manually grabbed.
     /// </summary>
     public void SetMotionLocked(bool locked) {
-        motionLocked = locked;
-        if (rb == null)
-            rb = GetComponent<Rigidbody>();
-        if (rb == null)
-            return;
-
-        if (motionLocked) {
-            rotationPermanentlyStopped = true;
-            if (!rb.isKinematic) {
-                rb.linearVelocity = Vector3.zero;
-                rb.angularVelocity = Vector3.zero;
-            }
-            rb.isKinematic = true;
-            restPosition = rb.position;
-            currentWanderDirection = Vector3.zero;
-        }
-        else if (!isGrabbed) {
-            rb.position = transform.position;
-            rb.rotation = transform.rotation;
-            Physics.SyncTransforms();
-
-            rb.isKinematic = false;
-            rb.ResetInertiaTensor();
-            rb.WakeUp();
-        }
+        // motionLocked = locked;
+        // if (rb == null)
+        //     rb = GetComponent<Rigidbody>();
+        // if (rb == null)
+        //     return;
+        //
+        // if (motionLocked) {
+        //     rotationPermanentlyStopped = true;
+        //     if (!rb.isKinematic) {
+        //         rb.linearVelocity = Vector3.zero;
+        //         rb.angularVelocity = Vector3.zero;
+        //     }
+        //     rb.isKinematic = true;
+        //     restPosition = rb.position;
+        //     currentWanderDirection = Vector3.zero;
+        // }
+        // else if (!isGrabbed) {
+        //     rb.position = transform.position;
+        //     rb.rotation = transform.rotation;
+        //     Physics.SyncTransforms();
+        //
+        //     rb.isKinematic = false;
+        //     rb.ResetInertiaTensor();
+        //     rb.WakeUp();
+        // }
     }
 
     /// <summary>

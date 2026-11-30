@@ -5703,7 +5703,7 @@ GameObject:
   - component: {fileID: 337837689}
   m_Layer: 0
   m_Name: Part_03_Discs
-  m_TagString: Untagged
+  m_TagString: Sattelite Part
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
@@ -5935,7 +5935,7 @@ MonoBehaviour:
   primaryRenderers:
   - {fileID: 417605593}
   - {fileID: 677930996}
-  repairedMaterial: {fileID: 2100000, guid: 3b9e18d8d081b4c458bc90b0942066f9, type: 2}
+  repairedMaterial: {fileID: 0}
 --- !u!114 &337837694
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -11972,7 +11972,7 @@ GameObject:
   - component: {fileID: 619732563}
   m_Layer: 0
   m_Name: Part_01_Sequence
-  m_TagString: Untagged
+  m_TagString: Sattelite Part
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
@@ -12204,7 +12204,7 @@ MonoBehaviour:
   primaryRenderers:
   - {fileID: 181275021}
   - {fileID: 866998968}
-  repairedMaterial: {fileID: 2100000, guid: 3b9e18d8d081b4c458bc90b0942066f9, type: 2}
+  repairedMaterial: {fileID: 0}
 --- !u!114 &619732568
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -14149,7 +14149,7 @@ GameObject:
   - component: {fileID: 703909722}
   m_Layer: 0
   m_Name: Part_02_Directions
-  m_TagString: Untagged
+  m_TagString: Sattelite Part
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
@@ -14381,7 +14381,7 @@ MonoBehaviour:
   primaryRenderers:
   - {fileID: 1485955491}
   - {fileID: 1810951682}
-  repairedMaterial: {fileID: 2100000, guid: 3b9e18d8d081b4c458bc90b0942066f9, type: 2}
+  repairedMaterial: {fileID: 0}
 --- !u!114 &703909727
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -41528,7 +41528,7 @@ GameObject:
   - component: {fileID: 1941574547}
   m_Layer: 0
   m_Name: Part_04_Flasks
-  m_TagString: Untagged
+  m_TagString: Sattelite Part
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
@@ -41764,7 +41764,7 @@ MonoBehaviour:
   - {fileID: 1757973459}
   - {fileID: 828968866}
   - {fileID: 1721919038}
-  repairedMaterial: {fileID: 2100000, guid: 3b9e18d8d081b4c458bc90b0942066f9, type: 2}
+  repairedMaterial: {fileID: 0}
 --- !u!114 &1941574552
 MonoBehaviour:
   m_ObjectHideFlags: 0
