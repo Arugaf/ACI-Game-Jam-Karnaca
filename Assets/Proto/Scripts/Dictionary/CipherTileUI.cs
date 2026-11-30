@@ -13,6 +13,7 @@ namespace Proto
     {
         [SerializeField] private CanvasGroup canvasGroup;
         [SerializeField] private Image backgroundImage;
+        [SerializeField] private Image frameImage;
         [SerializeField] private TextMeshProUGUI labelText;
         [SerializeField] private Image colorSwatchImage;
 
@@ -72,12 +73,13 @@ namespace Proto
             }
         }
 
-        public void ConfigureReferences(CanvasGroup group, Image bg, TextMeshProUGUI label, Image swatch = null)
+        public void ConfigureReferences(CanvasGroup group, Image bg, TextMeshProUGUI label, Image swatch = null, Image frame = null)
         {
             canvasGroup = group;
             backgroundImage = bg;
             labelText = label;
             colorSwatchImage = swatch;
+            frameImage = frame;
         }
 
         public void OnBeginDrag(PointerEventData eventData)

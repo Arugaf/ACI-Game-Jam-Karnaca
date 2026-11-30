@@ -12,8 +12,8 @@ namespace Proto
         [SerializeField] private CipherDatabase cipherDatabase;
         [SerializeField] private string cipherId;
         [SerializeField] private TMP_Text targetText;
-        [SerializeField] private Color russianTextColor = new Color(0.75f, 0.90f, 1f, 1f);
-        [SerializeField] private Color chineseTextColor = new Color(1f, 0.88f, 0.55f, 1f);
+        [SerializeField] private Color russianTextColor = new Color(0.45f, 1f, 0.78f, 1f);
+        [SerializeField] private Color chineseTextColor = new Color(1f, 0.82f, 0.36f, 1f);
         [SerializeField] private Color inactiveTextColor = new Color(0.45f, 0.50f, 0.60f, 0.55f);
         [SerializeField] private string inactivePlaceholder = "---";
         [SerializeField] private float russianFontSize = 2.4f;

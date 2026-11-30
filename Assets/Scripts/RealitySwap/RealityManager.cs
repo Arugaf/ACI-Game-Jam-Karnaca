@@ -50,6 +50,22 @@ public class RealityManager : MonoBehaviour {
     public RealityType CurrentReality { get; private set; }
     public event Action<RealityType> RealityChanged;
 
+    private Func<bool> customTransitionIsPlaying;
+    private Action<RealityType> customTransitionPlayer;
+
+    public void SetCustomTransition(Func<bool> isPlayingGetter, Action<RealityType> playHandler) {
+        customTransitionIsPlaying = isPlayingGetter;
+        customTransitionPlayer = playHandler;
+    }
+
+    public void ClearCustomTransition(Action<RealityType> playHandler) {
+        if (customTransitionPlayer != playHandler)
+            return;
+
+        customTransitionIsPlaying = null;
+        customTransitionPlayer = null;
+    }
+
     private void Awake() {
         if (transitionEffect == null)
             transitionEffect = FindAnyObjectByType<RealityTransitionEffect>();
@@ -67,6 +83,18 @@ public class RealityManager : MonoBehaviour {
     }
 
     public void ToggleReality() {
+        if (customTransitionPlayer != null) {
+            if (customTransitionIsPlaying != null && customTransitionIsPlaying())
+                return;
+
+            RealityType customTarget = CurrentReality == RealityType.A
+                ? RealityType.B
+                : RealityType.A;
+
+            customTransitionPlayer.Invoke(customTarget);
+            return;
+        }
+
         if (transitionEffect != null && transitionEffect.IsPlaying)
             return;
 

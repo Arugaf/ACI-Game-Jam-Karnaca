@@ -78,7 +78,7 @@ public class ZeroGravityObject : MonoBehaviour {
     [Header("Player Sphere & Orbit")] [SerializeField]
     private bool usePlayerSphereBounds = false;
 
-    [SerializeField, Min(0.5f)] private float outerSphereRadius = 5.2f;
+    [SerializeField, Min(0.5f)] private float outerSphereRadius = 9.0f;
     [SerializeField, Min(0f)] private float outerSphereSpring = 6.5f;
     [SerializeField] private float orbitTangentialSpeed = 0.45f;
     [SerializeField, Min(0f)] private float orbitAssistStrength = 0.55f;
@@ -106,6 +106,7 @@ public class ZeroGravityObject : MonoBehaviour {
     private Rigidbody rb;
     private Vector3 restPosition;
     private bool isGrabbed;
+    private bool motionLocked;
     private bool rotationPermanentlyStopped;
     private bool wasInsideCameraSafetyZone;
     private Vector3 currentWanderDirection;
@@ -117,6 +118,7 @@ public class ZeroGravityObject : MonoBehaviour {
     private float collisionDiagnosticsUntil;
 
     public bool IsGrabbed => isGrabbed;
+    public bool IsMotionLocked => motionLocked;
     public bool RotationPermanentlyStopped => rotationPermanentlyStopped;
 
     /// <summary>
@@ -201,7 +203,7 @@ public class ZeroGravityObject : MonoBehaviour {
             playerCamera = Camera.main;
 
         rb.useGravity = false;
-        rb.isKinematic = false;
+        rb.isKinematic = motionLocked;
 
         rb.linearDamping = linearDamping;
         rb.angularDamping = angularDamping;
@@ -218,9 +220,9 @@ public class ZeroGravityObject : MonoBehaviour {
         currentWanderDirection = Vector3.zero;
         nextWanderChangeTime = Time.time + Random.Range(wanderIntervalMin, wanderIntervalMax);
 
-        if (enableInitialRotation)
+        if (enableInitialRotation && !motionLocked)
             InitializeRotation();
-        else
+        else if (!rb.isKinematic)
             rb.angularVelocity = Vector3.zero;
     }
 
@@ -312,7 +314,7 @@ public class ZeroGravityObject : MonoBehaviour {
     }
 
     private void FixedUpdate() {
-        if (rb == null || isGrabbed || rb.isKinematic)
+        if (rb == null || isGrabbed || motionLocked || rb.isKinematic)
             return;
 
         // A manual grab permanently disables the object's initial,
@@ -483,6 +485,38 @@ public class ZeroGravityObject : MonoBehaviour {
     }
 
     /// <summary>
+    /// Locks or unlocks autonomous zero-gravity motion (e.g. once a part is repaired).
+    /// When locked, the body stays kinematic unless manually grabbed.
+    /// </summary>
+    public void SetMotionLocked(bool locked) {
+        motionLocked = locked;
+        if (rb == null)
+            rb = GetComponent<Rigidbody>();
+        if (rb == null)
+            return;
+
+        if (motionLocked) {
+            rotationPermanentlyStopped = true;
+            if (!rb.isKinematic) {
+                rb.linearVelocity = Vector3.zero;
+                rb.angularVelocity = Vector3.zero;
+            }
+            rb.isKinematic = true;
+            restPosition = rb.position;
+            currentWanderDirection = Vector3.zero;
+        }
+        else if (!isGrabbed) {
+            rb.position = transform.position;
+            rb.rotation = transform.rotation;
+            Physics.SyncTransforms();
+
+            rb.isKinematic = false;
+            rb.ResetInertiaTensor();
+            rb.WakeUp();
+        }
+    }
+
+    /// <summary>
     /// Called by ObjectInteractionController when the player starts/stops
     /// manipulating this object.
     /// </summary>
@@ -507,8 +541,10 @@ public class ZeroGravityObject : MonoBehaviour {
                 Debug.LogWarning($"{name}: rotation stopped by SetGrabbed(true)", this);
             rotationPermanentlyStopped = true;
 
-            rb.linearVelocity = Vector3.zero;
-            rb.angularVelocity = Vector3.zero;
+            if (!rb.isKinematic) {
+                rb.linearVelocity = Vector3.zero;
+                rb.angularVelocity = Vector3.zero;
+            }
             rb.isKinematic = true;
         }
         else {
@@ -517,6 +553,15 @@ public class ZeroGravityObject : MonoBehaviour {
             rb.position = transform.position;
             rb.rotation = transform.rotation;
             Physics.SyncTransforms();
+
+            if (motionLocked) {
+                rb.isKinematic = true;
+                if (updateRestPositionOnRelease)
+                    restPosition = rb.position;
+                currentWanderDirection = Vector3.zero;
+                nextWanderChangeTime = Time.time + Random.Range(wanderIntervalMin, wanderIntervalMax);
+                return;
+            }
 
             rb.isKinematic = false;
 

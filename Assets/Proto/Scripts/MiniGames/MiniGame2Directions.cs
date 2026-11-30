@@ -2,66 +2,160 @@ using System.Collections.Generic;
 using System.Text;
 using TMPro;
 using UnityEngine;
-using UnityEngine.UI;
+using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
 
 namespace Proto
 {
     /// <summary>
-    /// Puzzle 2: 5x5 color-to-direction grid.
-    /// Layer [Р] (RealityType.A): non-interactive hint showing 4 cipher pairs (Color -> Direction).
-    /// Layer [К] (RealityType.B): interactive 5x5 grid with a colored center cell and 4 directional arrow buttons.
+    /// Puzzle 2: Diegetic 5x5 color-to-direction grid mounted on Part_02_Directions.
+    /// Layer [RU] (RealityType.A): non-interactive 3D hint board showing 4 cipher pairs (Color -> Direction).
+    /// Layer [CN] (RealityType.B): interactive 3D 5x5 grid with a colored center cell and 4 tactile arrow buttons.
     /// </summary>
     public class MiniGame2Directions : MiniGameBase
     {
-        [SerializeField] private GameObject hintPanelRoot;
-        [SerializeField] private Transform hintListContainer;
+        [Header("3D Model References")]
+        [SerializeField] private Transform partRoot;
+        [SerializeField] private Transform focusFace;
+        [SerializeField] private AssemblySystem assemblySystem;
+        [SerializeField] private Camera mainCamera;
+        [SerializeField] private GameObject hintBoardRoot;
+        [SerializeField] private TextMeshPro[] hintRowLabels;
         [SerializeField] private GameObject interactiveGridRoot;
-        [SerializeField] private RectTransform gridContainer;
+        [SerializeField] private Renderer centerIndicatorRenderer;
+        [SerializeField] private Transform[] arrowTransforms;
+        [SerializeField] private Renderer[] arrowRenderers;
+        [SerializeField] private Collider[] arrowColliders;
+        [SerializeField] private string[] arrowDirectionIds;
+
+        [Header("Tactile Depth")]
+        [SerializeField] private float restZ = 0f;
+        [SerializeField] private float hoverZ = -0.007f;
+
+        [Header("UI")]
         [SerializeField] private TextMeshProUGUI instructionText;
 
         [Header("Colors")]
-        [SerializeField] private Color inactiveCellColor = new Color(0.11f, 0.14f, 0.21f, 1f);
         [SerializeField] private Color arrowButtonColor = new Color(0.24f, 0.30f, 0.42f, 1f);
+        [SerializeField] private Color arrowHoverColor = new Color(0.36f, 0.56f, 0.86f, 1f);
         [SerializeField] private Color arrowErrorColor = new Color(0.86f, 0.22f, 0.22f, 1f);
-        [SerializeField] private Color hintRowColor = new Color(0.14f, 0.20f, 0.32f, 1f);
 
-        private readonly Image[] gridImages = new Image[25];
-        private bool isBuilt;
+        private readonly Dictionary<Collider, int> colliderToArrow = new Dictionary<Collider, int>(4);
+        private readonly RaycastHit[] raycastHits = new RaycastHit[16];
+        private MaterialPropertyBlock propBlock;
+        private AssemblyPart partAssemblyPart;
+        private AssemblyGroup activeGroup;
+        private Rigidbody activeFallbackBody;
+
+        private bool isActive;
         private int currentRound;
-        private int errorCellIndex = -1;
+        private int hoveredArrowIndex = -1;
+        private int errorArrowIndex = -1;
         private float errorFlashTimer;
         private RealityType currentReality = RealityType.A;
 
         public override int PartIndex => 1;
         public override string DisplayTitle => "Part 2: Color Direction Grid (5×5)";
+        public override bool IsWorldSpaceModelPuzzle => true;
 
-        public void Configure(
+        public void Configure3D(
+            Transform root,
+            Transform face,
+            AssemblySystem system,
+            Camera cam,
             GameObject hintRoot,
-            Transform hintContainer,
+            TextMeshPro[] hintLabels,
             GameObject gridRoot,
-            RectTransform grid,
-            TextMeshProUGUI instruction)
+            Renderer centerRenderer,
+            Transform[] arrows,
+            Renderer[] arrowRends,
+            Collider[] arrowCols,
+            string[] dirIds,
+            TextMeshProUGUI instruction,
+            float keyRestZ = 0f,
+            float keyHoverZ = -0.010f)
         {
-            hintPanelRoot = hintRoot;
-            hintListContainer = hintContainer;
+            partRoot = root;
+            focusFace = face;
+            assemblySystem = system;
+            partAssemblyPart = root != null ? root.GetComponent<AssemblyPart>() : null;
+            mainCamera = cam;
+            hintBoardRoot = hintRoot;
+            hintRowLabels = hintLabels;
             interactiveGridRoot = gridRoot;
-            gridContainer = grid;
+            centerIndicatorRenderer = centerRenderer;
+            arrowTransforms = arrows;
+            arrowRenderers = arrowRends;
+            arrowColliders = arrowCols;
+            arrowDirectionIds = dirIds;
             instructionText = instruction;
+            restZ = keyRestZ;
+            hoverZ = keyHoverZ;
+        }
+
+        private void Awake()
+        {
+            propBlock = new MaterialPropertyBlock();
+            colliderToArrow.Clear();
+            if (arrowColliders != null)
+            {
+                for (int i = 0; i < arrowColliders.Length; i++)
+                {
+                    if (arrowColliders[i] != null)
+                        colliderToArrow[arrowColliders[i]] = i;
+                }
+            }
+            SetCollidersEnabled(arrowColliders, false);
+            if (hintBoardRoot != null)
+                hintBoardRoot.SetActive(false);
+            if (interactiveGridRoot != null)
+                interactiveGridRoot.SetActive(true);
+        }
+
+        public override void OnEnterMiniGame(ProtoPartMetadata part)
+        {
+            isActive = true;
+            hoveredArrowIndex = -1;
+            errorArrowIndex = -1;
+            errorFlashTimer = 0f;
+            SetCollidersEnabled(arrowColliders, true);
+            EnterWorldModelFocus(
+                partRoot, focusFace, ref partAssemblyPart, ref assemblySystem,
+                mainCamera, 1.35f, out activeGroup, out activeFallbackBody);
+        }
+
+        public override void OnExitMiniGame()
+        {
+            isActive = false;
+            hoveredArrowIndex = -1;
+            errorArrowIndex = -1;
+            errorFlashTimer = 0f;
+            SetCollidersEnabled(arrowColliders, false);
+            if (hintBoardRoot != null)
+                hintBoardRoot.SetActive(false);
+            if (interactiveGridRoot != null)
+                interactiveGridRoot.SetActive(true);
+            ExitWorldModelFocus(ref activeGroup, ref activeFallbackBody);
         }
 
         public override void ResetPuzzle()
         {
-            BuildIfNeeded();
             currentRound = 0;
-            errorCellIndex = -1;
+            hoveredArrowIndex = -1;
+            errorArrowIndex = -1;
             errorFlashTimer = 0f;
             RefreshVisuals();
         }
 
         public override void ApplyLayer(RealityType reality)
         {
-            BuildIfNeeded();
             currentReality = reality;
+            hoveredArrowIndex = -1;
+            RefreshVisuals();
+        }
+
+        public override void RefreshCipherHints()
+        {
             RefreshVisuals();
         }
 
@@ -94,132 +188,155 @@ namespace Proto
                 errorFlashTimer -= Time.deltaTime;
                 if (errorFlashTimer <= 0f)
                 {
-                    if (errorCellIndex >= 0 && errorCellIndex < gridImages.Length && gridImages[errorCellIndex] != null)
-                        gridImages[errorCellIndex].color = arrowButtonColor;
-                    errorCellIndex = -1;
+                    errorArrowIndex = -1;
+                    RefreshVisuals();
                 }
             }
-        }
 
-        private void BuildIfNeeded()
-        {
-            if (isBuilt || miniGameConfig == null || cipherDatabase == null)
+            if (!isActive || mainCamera == null)
                 return;
 
-            isBuilt = true;
-
-            // Build non-interactive hint rows for Layer [Р]
-            if (hintListContainer != null)
+            if (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject())
             {
-                IReadOnlyList<ColorDirectionPair> pairs = miniGameConfig.Puzzle2Pairs;
-                for (int i = 0; i < pairs.Count; i++)
+                if (hoveredArrowIndex != -1)
                 {
-                    ColorDirectionPair pair = pairs[i];
-                    CipherEntry colorEntry = cipherDatabase.GetById(pair.ColorId);
-                    CipherEntry dirEntry = cipherDatabase.GetById(pair.DirectionId);
+                    hoveredArrowIndex = -1;
+                    RefreshVisuals();
+                }
+                return;
+            }
 
-                    var rowGo = new GameObject($"HintRow_{i}", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
-                    rowGo.transform.SetParent(hintListContainer, false);
-                    rowGo.GetComponent<RectTransform>().sizeDelta = new Vector2(620f, 74f);
-                    rowGo.GetComponent<Image>().color = hintRowColor;
+            Mouse mouse = Mouse.current;
+            if (mouse == null)
+                return;
 
-                    string cText = colorEntry != null ? colorEntry.ActiveCipherText : pair.ColorId;
-                    string dText = dirEntry != null ? dirEntry.ActiveCipherText : pair.DirectionId;
+            int newHover = -1;
+            if (currentReality == RealityType.B)
+            {
+                RaycastClosestInMap(mainCamera, mouse.position.ReadValue(), 10f, raycastHits, colliderToArrow, out newHover);
+            }
 
-                    var textGo = new GameObject("Text", typeof(RectTransform), typeof(CanvasRenderer), typeof(TextMeshProUGUI));
-                    textGo.transform.SetParent(rowGo.transform, false);
-                    var textRt = textGo.GetComponent<RectTransform>();
-                    textRt.anchorMin = Vector2.zero;
-                    textRt.anchorMax = Vector2.one;
-                    textRt.offsetMin = new Vector2(16f, 4f);
-                    textRt.offsetMax = new Vector2(-16f, -4f);
+            if (newHover != hoveredArrowIndex)
+            {
+                hoveredArrowIndex = newHover;
+                RefreshVisuals();
+            }
 
-                    var tmp = textGo.GetComponent<TextMeshProUGUI>();
-                    if (uiFont != null)
-                        tmp.font = uiFont;
-                    tmp.text = $"{cText}   →   {dText}";
-                    tmp.fontSize = 32f;
-                    tmp.alignment = TextAlignmentOptions.Center;
-                    tmp.color = Color.white;
-                    tmp.raycastTarget = false;
+            if (mouse.leftButton.wasPressedThisFrame && hoveredArrowIndex >= 0 && currentReality == RealityType.B)
+            {
+                if (arrowDirectionIds != null && hoveredArrowIndex < arrowDirectionIds.Length)
+                    HandleDirectionClick(arrowDirectionIds[hoveredArrowIndex], hoveredArrowIndex);
+            }
+        }
+
+        private void RefreshVisuals()
+        {
+            if (miniGameConfig == null || cipherDatabase == null)
+                return;
+
+            if (propBlock == null)
+                propBlock = new MaterialPropertyBlock();
+
+            bool isRussian = currentReality == RealityType.A;
+
+            if (hintBoardRoot != null)
+                hintBoardRoot.SetActive(isRussian);
+
+            if (interactiveGridRoot != null)
+                interactiveGridRoot.SetActive(!isRussian);
+
+            IReadOnlyList<ColorDirectionPair> pairs = miniGameConfig.Puzzle2Pairs;
+
+            if (isRussian)
+            {
+                if (instructionText != null)
+                    instructionText.text = "Layer [RU] — HINT: decode the color → direction cipher pairs on the panel, then switch to [CN]";
+
+                if (hintRowLabels != null)
+                {
+                    for (int i = 0; i < hintRowLabels.Length; i++)
+                    {
+                        if (hintRowLabels[i] == null)
+                            continue;
+
+                        if (i < pairs.Count)
+                        {
+                            CipherEntry colorEntry = cipherDatabase.GetById(pairs[i].ColorId);
+                            CipherEntry dirEntry = cipherDatabase.GetById(pairs[i].DirectionId);
+                            string cText = colorEntry != null ? colorEntry.ActiveCipherText : pairs[i].ColorId;
+                            string dText = dirEntry != null ? dirEntry.ActiveCipherText : pairs[i].DirectionId;
+                            cText = FormatInlineCipherWithQuestionMark(cText, IsCipherDecoded(pairs[i].ColorId));
+                            dText = FormatInlineCipherWithQuestionMark(dText, IsCipherDecoded(pairs[i].DirectionId));
+                            hintRowLabels[i].text = $"{cText}   →   {dText}";
+                        }
+                        else
+                        {
+                            hintRowLabels[i].text = string.Empty;
+                        }
+                    }
                 }
             }
-
-            // Build 5x5 interactive grid for Layer [К]
-            if (gridContainer != null)
+            else
             {
-                for (int i = 0; i < 25; i++)
+                int safeRound = Mathf.Clamp(currentRound, 0, Mathf.Max(0, pairs.Count - 1));
+                if (pairs.Count > 0 && centerIndicatorRenderer != null)
                 {
-                    var cellGo = new GameObject($"Cell_{i}", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
-                    cellGo.transform.SetParent(gridContainer, false);
-                    var img = cellGo.GetComponent<Image>();
-                    gridImages[i] = img;
+                    CipherEntry colorEntry = cipherDatabase.GetById(pairs[safeRound].ColorId);
+                    SetRendererColor(centerIndicatorRenderer, propBlock, colorEntry != null ? colorEntry.SwatchColor : Color.white);
+                }
 
-                    string dirId = GetDirectionIdForCell(i);
-                    if (!string.IsNullOrEmpty(dirId))
+                if (arrowTransforms != null)
+                {
+                    for (int i = 0; i < arrowTransforms.Length; i++)
                     {
-                        img.color = arrowButtonColor;
-                        var btn = cellGo.AddComponent<Button>();
-                        btn.targetGraphic = img;
-                        string capturedDir = dirId;
-                        btn.onClick.AddListener(() => HandleDirectionClick(capturedDir));
+                        bool isErr = i == errorArrowIndex;
+                        bool isHov = i == hoveredArrowIndex;
 
-                        CreateCellLabel(cellGo.transform, GetArrowSymbolForCell(i), 38f);
-                    }
-                    else if (i == 12)
-                    {
-                        img.color = Color.white;
-                    }
-                    else
-                    {
-                        img.color = inactiveCellColor;
-                        img.raycastTarget = false;
+                        if (arrowTransforms[i] != null)
+                        {
+                            Vector3 lp = arrowTransforms[i].localPosition;
+                            lp.z = isHov ? hoverZ : restZ;
+                            arrowTransforms[i].localPosition = lp;
+                        }
+
+                        if (arrowRenderers != null && i < arrowRenderers.Length && arrowRenderers[i] != null)
+                        {
+                            Color c = isErr ? arrowErrorColor : (isHov ? arrowHoverColor : arrowButtonColor);
+                            SetRendererColor(arrowRenderers[i], propBlock, c);
+                        }
                     }
                 }
+
+                if (instructionText != null)
+                    instructionText.text = $"Layer [CN] — INTERACTIVE: press the 3D arrow matching the center color (step {currentRound + 1} / {pairs.Count})";
             }
         }
 
-        private void CreateCellLabel(Transform parent, string text, float fontSize)
+        private void HandleDirectionClick(string directionId, int arrowIndex)
         {
-            var textGo = new GameObject("Label", typeof(RectTransform), typeof(CanvasRenderer), typeof(TextMeshProUGUI));
-            textGo.transform.SetParent(parent, false);
-            var textRt = textGo.GetComponent<RectTransform>();
-            textRt.anchorMin = Vector2.zero;
-            textRt.anchorMax = Vector2.one;
-            textRt.offsetMin = Vector2.zero;
-            textRt.offsetMax = Vector2.zero;
+            if (currentReality != RealityType.B || miniGameConfig == null)
+                return;
 
-            var tmp = textGo.GetComponent<TextMeshProUGUI>();
-            if (uiFont != null)
-                tmp.font = uiFont;
-            tmp.text = text;
-            tmp.fontSize = fontSize;
-            tmp.alignment = TextAlignmentOptions.Center;
-            tmp.color = Color.white;
-            tmp.raycastTarget = false;
-        }
+            IReadOnlyList<ColorDirectionPair> pairs = miniGameConfig.Puzzle2Pairs;
+            if (currentRound < 0 || currentRound >= pairs.Count)
+                return;
 
-        private static string GetDirectionIdForCell(int index)
-        {
-            switch (index)
+            if (directionId == pairs[currentRound].DirectionId)
             {
-                case 7: return "dir_up";
-                case 17: return "dir_down";
-                case 11: return "dir_left";
-                case 13: return "dir_right";
-                default: return null;
+                currentRound++;
+                errorArrowIndex = -1;
+                errorFlashTimer = 0f;
+                if (currentRound >= pairs.Count)
+                    NotifySolved();
+                else
+                    RefreshVisuals();
             }
-        }
-
-        private static string GetArrowSymbolForCell(int index)
-        {
-            switch (index)
+            else
             {
-                case 7: return "↑";
-                case 17: return "↓";
-                case 11: return "←";
-                case 13: return "→";
-                default: return string.Empty;
+                errorArrowIndex = arrowIndex;
+                errorFlashTimer = 0.25f;
+                currentRound = 0;
+                RefreshVisuals();
             }
         }
 
@@ -232,84 +349,6 @@ namespace Proto
                 case "dir_left": return "←";
                 case "dir_right": return "→";
                 default: return "?";
-            }
-        }
-
-        private static int GetCellIndexForDirectionId(string directionId)
-        {
-            switch (directionId)
-            {
-                case "dir_up": return 7;
-                case "dir_down": return 17;
-                case "dir_left": return 11;
-                case "dir_right": return 13;
-                default: return -1;
-            }
-        }
-
-        private void RefreshVisuals()
-        {
-            if (!isBuilt || miniGameConfig == null || cipherDatabase == null)
-                return;
-
-            bool isRussian = currentReality == RealityType.A;
-
-            if (hintPanelRoot != null)
-                hintPanelRoot.SetActive(isRussian);
-
-            if (interactiveGridRoot != null)
-                interactiveGridRoot.SetActive(!isRussian);
-
-            IReadOnlyList<ColorDirectionPair> pairs = miniGameConfig.Puzzle2Pairs;
-
-            if (isRussian)
-            {
-                if (instructionText != null)
-                    instructionText.text = "Layer [RU] — HINT: decode the color → direction cipher pairs, then switch to [CN]";
-            }
-            else
-            {
-                int safeRound = Mathf.Clamp(currentRound, 0, Mathf.Max(0, pairs.Count - 1));
-                if (pairs.Count > 0 && gridImages[12] != null)
-                {
-                    CipherEntry colorEntry = cipherDatabase.GetById(pairs[safeRound].ColorId);
-                    gridImages[12].color = colorEntry != null ? colorEntry.SwatchColor : Color.white;
-                }
-
-                if (instructionText != null)
-                    instructionText.text = $"Layer [CN] — INTERACTIVE: press the arrow matching the center color (step {currentRound + 1} / {pairs.Count})";
-            }
-        }
-
-        private void HandleDirectionClick(string directionId)
-        {
-            if (currentReality != RealityType.B || miniGameConfig == null)
-                return;
-
-            IReadOnlyList<ColorDirectionPair> pairs = miniGameConfig.Puzzle2Pairs;
-            if (currentRound < 0 || currentRound >= pairs.Count)
-                return;
-
-            if (directionId == pairs[currentRound].DirectionId)
-            {
-                currentRound++;
-                if (currentRound >= pairs.Count)
-                    NotifySolved();
-                else
-                    RefreshVisuals();
-            }
-            else
-            {
-                if (errorCellIndex >= 0 && errorCellIndex < gridImages.Length && gridImages[errorCellIndex] != null)
-                    gridImages[errorCellIndex].color = arrowButtonColor;
-
-                errorCellIndex = GetCellIndexForDirectionId(directionId);
-                if (errorCellIndex >= 0 && gridImages[errorCellIndex] != null)
-                    gridImages[errorCellIndex].color = arrowErrorColor;
-                errorFlashTimer = 0.25f;
-
-                currentRound = 0;
-                RefreshVisuals();
             }
         }
     }

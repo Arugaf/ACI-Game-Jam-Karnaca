@@ -13,21 +13,25 @@ namespace Proto
         [SerializeField] private Image backgroundImage;
         [SerializeField] private TextMeshProUGUI placeholderText;
         [SerializeField] private RectTransform tileContainer;
+        [SerializeField] private string expectedEntryId;
 
         private DictionaryBoardController boardController;
 
         public CipherTileUI HeldTile { get; private set; }
+        public string ExpectedEntryId => expectedEntryId;
 
         public void Configure(
             DictionaryBoardController board,
             Image bg,
             TextMeshProUGUI placeholder,
-            RectTransform container)
+            RectTransform container,
+            string expectedId = null)
         {
             boardController = board;
             backgroundImage = bg;
             placeholderText = placeholder;
             tileContainer = container;
+            expectedEntryId = expectedId;
         }
 
         public void OnDrop(PointerEventData eventData)
@@ -78,6 +82,8 @@ namespace Proto
 
             if (placeholderText != null)
                 placeholderText.gameObject.SetActive(false);
+
+            boardController?.NotifyBoardChanged();
         }
 
         public void ClearTileReference()
@@ -85,6 +91,8 @@ namespace Proto
             HeldTile = null;
             if (placeholderText != null)
                 placeholderText.gameObject.SetActive(true);
+
+            boardController?.NotifyBoardChanged();
         }
     }
 }

@@ -14,9 +14,10 @@ namespace Proto
     /// </summary>
     public class MiniGame1Sequence : MiniGameBase
     {
-        private const float RestZ = -0.138f;
-        private const float HoverZ = -0.150f;
-        private const float PressedZ = -0.112f;
+        [Header("Keypad Depth")]
+        [SerializeField] private float restZ = 0f;
+        [SerializeField] private float hoverZ = -0.010f;
+        [SerializeField] private float pressedZ = 0.006f;
 
         [Header("3D Model References")]
         [SerializeField] private Transform partRoot;
@@ -39,6 +40,7 @@ namespace Proto
         [SerializeField] private Material matHintInactive;
 
         private readonly Dictionary<Collider, int> colliderToIndex = new Dictionary<Collider, int>(25);
+        private readonly RaycastHit[] raycastHits = new RaycastHit[16];
 
         private AssemblyPart partAssemblyPart;
         private AssemblyGroup activeGroup;
@@ -70,7 +72,10 @@ namespace Proto
             Material confirmed,
             Material error,
             Material hintActive,
-            Material hintInactive)
+            Material hintInactive,
+            float keyRestZ = 0f,
+            float keyHoverZ = -0.010f,
+            float keyPressedZ = 0.006f)
         {
             partRoot = root;
             assemblySystem = system;
@@ -87,6 +92,9 @@ namespace Proto
             matError = error;
             matHintActive = hintActive;
             matHintInactive = hintInactive;
+            restZ = keyRestZ;
+            hoverZ = keyHoverZ;
+            pressedZ = keyPressedZ;
         }
 
         private void Awake()
@@ -262,6 +270,11 @@ namespace Proto
             RefreshVisuals();
         }
 
+        public override void RefreshCipherHints()
+        {
+            RefreshVisuals();
+        }
+
         public override void SetDebugExplainVisible(bool visible)
         {
             debugExplainVisible = visible;
@@ -320,12 +333,7 @@ namespace Proto
                 return;
 
             int newHover = -1;
-            Ray ray = mainCamera.ScreenPointToRay(mouse.position.ReadValue());
-            if (Physics.Raycast(ray, out RaycastHit hit, 10f))
-            {
-                if (colliderToIndex.TryGetValue(hit.collider, out int idx))
-                    newHover = idx;
-            }
+            RaycastClosestInMap(mainCamera, mouse.position.ReadValue(), 10f, raycastHits, colliderToIndex, out newHover);
 
             if (newHover != hoveredIndex)
             {
@@ -389,7 +397,7 @@ namespace Proto
                 bool isError = isRussian && i == errorCellIndex;
                 bool isHovered = isRussian && !confirmed && i == hoveredIndex;
 
-                float targetZ = confirmed ? PressedZ : (isHovered ? HoverZ : RestZ);
+                float targetZ = confirmed ? pressedZ : (isHovered ? hoverZ : restZ);
                 Vector3 lp = buttonTransforms[i].localPosition;
                 lp.z = targetZ;
                 buttonTransforms[i].localPosition = lp;
@@ -414,18 +422,22 @@ namespace Proto
                 if (lbl == null)
                     continue;
 
+                lbl.enableAutoSizing = true;
+                lbl.fontSizeMin = 1.2f;
+                lbl.fontSizeMax = 6.8f;
+                lbl.textWrappingMode = TextWrappingModes.NoWrap;
+                lbl.fontStyle = FontStyles.Bold;
+
                 if (isRussian)
                 {
                     if (confirmed)
                     {
                         lbl.text = (seqStep + 1).ToString();
-                        lbl.fontSize = 0.72f;
                         lbl.color = Color.white;
                     }
                     else if (debugExplainVisible && seqStep >= 0)
                     {
                         lbl.text = $"({seqStep + 1})";
-                        lbl.fontSize = 0.45f;
                         lbl.color = new Color(1f, 0.90f, 0.45f, 1f);
                     }
                     else
@@ -437,9 +449,10 @@ namespace Proto
                 {
                     if (seqStep >= 0)
                     {
-                        CipherEntry entry = cipherDatabase.GetById($"num_{seqStep + 1}");
-                        lbl.text = entry != null ? entry.ActiveCipherText : (seqStep + 1).ToString();
-                        lbl.fontSize = entry != null && entry.ExclusiveLayer == LayerMode.Chinese ? 0.78f : 0.30f;
+                        string cipherId = $"num_{seqStep + 1}";
+                        CipherEntry entry = cipherDatabase.GetById(cipherId);
+                        string rawText = entry != null ? entry.ActiveCipherText : (seqStep + 1).ToString();
+                        lbl.text = FormatSingleCipherWithQuestionMark(rawText, IsCipherDecoded(cipherId));
                         lbl.color = new Color(1f, 0.92f, 0.65f, 1f);
                     }
                     else

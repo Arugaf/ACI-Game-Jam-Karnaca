@@ -10,13 +10,16 @@ namespace Proto
         [SerializeField] private Material chineseMaterial;
         [SerializeField] private GameObject russianRoot;
         [SerializeField] private GameObject chineseRoot;
+        [SerializeField] private ProtoPartMetadata partMetadata;
 
-        public void Configure(RealityManager manager, Material ruMat, Material cnMat)
+        public void Configure(RealityManager manager, Material ruMat, Material cnMat, Renderer target = null)
         {
             realityManager = manager;
-            targetRenderer = GetComponent<Renderer>();
+            targetRenderer = target != null ? target : GetComponent<Renderer>();
             russianMaterial = ruMat;
             chineseMaterial = cnMat;
+            if (partMetadata == null)
+                partMetadata = GetComponentInParent<ProtoPartMetadata>();
         }
 
         public void ConfigureRoots(RealityManager manager, GameObject ruRoot, GameObject cnRoot)
@@ -30,6 +33,8 @@ namespace Proto
         {
             if (targetRenderer == null)
                 targetRenderer = GetComponent<Renderer>();
+            if (partMetadata == null)
+                partMetadata = GetComponentInParent<ProtoPartMetadata>();
         }
 
         private void OnEnable()
@@ -51,11 +56,11 @@ namespace Proto
         {
             bool isRussian = reality == RealityType.A;
 
-            if (targetRenderer != null)
+            if (targetRenderer != null && (partMetadata == null || !partMetadata.IsRepaired))
             {
                 Material target = isRussian ? russianMaterial : chineseMaterial;
                 if (target != null)
-                    targetRenderer.sharedMaterial = target;
+                    ApplyMaterialToAllSlots(targetRenderer, target);
             }
 
             if (russianRoot != null)
@@ -63,6 +68,21 @@ namespace Proto
 
             if (chineseRoot != null)
                 chineseRoot.SetActive(!isRussian);
+        }
+
+        private static void ApplyMaterialToAllSlots(Renderer rend, Material mat)
+        {
+            int count = Mathf.Max(1, rend.sharedMaterials.Length);
+            if (count == 1)
+            {
+                rend.sharedMaterial = mat;
+                return;
+            }
+
+            var arr = new Material[count];
+            for (int i = 0; i < count; i++)
+                arr[i] = mat;
+            rend.sharedMaterials = arr;
         }
     }
 }

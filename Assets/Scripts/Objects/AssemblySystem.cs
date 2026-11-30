@@ -17,8 +17,12 @@ public sealed class AssemblySystem : MonoBehaviour {
     [Header("Snap geometry")] [SerializeField, Min(0f)]
     private float geometryPadding = 0.015f;
 
+    [Header("Assembly Rules")] [SerializeField]
+    private bool requireRepairedToConnect = false;
+
     private readonly List<AssemblyPart> parts = new List<AssemblyPart>();
     private readonly List<AssemblyConnection> connections = new List<AssemblyConnection>();
+    private RealityManager realityManager;
     private float nextSnapDiagnosticTime;
 
     public IReadOnlyList<AssemblyPart> Parts => parts;
@@ -28,6 +32,7 @@ public sealed class AssemblySystem : MonoBehaviour {
     public event Action<AssemblyConnection> ConnectionBroken;
 
     private void Awake() {
+        realityManager = FindAnyObjectByType<RealityManager>();
         AssemblyPart[] found =
             FindObjectsByType<AssemblyPart>(FindObjectsInactive.Include);
 
@@ -90,6 +95,65 @@ public sealed class AssemblySystem : MonoBehaviour {
         return collider.GetComponentInParent<AssemblyGroup>();
     }
 
+    public bool IsPartConnected(AssemblyPart part) {
+        if (part == null)
+            return false;
+
+        foreach (AssemblyConnection edge in connections) {
+            if (edge != null && edge.Connects(part))
+                return true;
+        }
+
+        return false;
+    }
+
+    public bool IsPartRepaired(AssemblyPart part) {
+        if (part == null)
+            return false;
+
+        Proto.ProtoPartMetadata meta = part.GetComponent<Proto.ProtoPartMetadata>();
+        if (meta != null)
+            return meta.IsRepaired;
+
+        SatellitePartState state = part.GetComponent<SatellitePartState>();
+        if (state != null) {
+            if (realityManager == null)
+                realityManager = FindAnyObjectByType<RealityManager>();
+
+            return realityManager == null || state.IsRepaired(realityManager.CurrentReality);
+        }
+
+        return true;
+    }
+
+    private bool AreAllPartsRepaired(IEnumerable<AssemblyPart> groupParts) {
+        if (groupParts == null)
+            return false;
+
+        bool hasRepairablePart = false;
+        foreach (AssemblyPart part in groupParts) {
+            if (part == null)
+                continue;
+
+            if (part.GetComponent<Proto.ProtoPartMetadata>() != null ||
+                part.GetComponent<SatellitePartState>() != null)
+                hasRepairablePart = true;
+
+            if (!IsPartRepaired(part))
+                return false;
+        }
+
+        return hasRepairablePart;
+    }
+
+    private void RefreshGroupMotionLock(AssemblyGroup group) {
+        if (group == null || group.ZeroGravity == null)
+            return;
+
+        AssemblyPart[] groupParts = group.GetComponentsInChildren<AssemblyPart>(true);
+        group.ZeroGravity.SetMotionLocked(AreAllPartsRepaired(groupParts));
+    }
+
     /// <summary>
     /// Creates a scene-authored starting connection only when it satisfies
     /// the same socket compatibility, distance, orientation and geometry
@@ -119,7 +183,7 @@ public sealed class AssemblySystem : MonoBehaviour {
         if (!IsCandidateGeometryClear(groupA, groupB, socketA, socketB))
             return false;
 
-        return TryCreateConnection(socketA, socketB, out created);
+        return TryCreateConnection(socketA, socketB, out created, allowUnrepaired: true);
     }
 
 
@@ -165,7 +229,8 @@ public sealed class AssemblySystem : MonoBehaviour {
     public bool TryCreateConnection(
         AssemblySocket movingSocket,
         AssemblySocket targetSocket,
-        out AssemblyConnection created) {
+        out AssemblyConnection created,
+        bool allowUnrepaired = false) {
         created = null;
 
         if (movingSocket == null || targetSocket == null ||
@@ -174,6 +239,9 @@ public sealed class AssemblySystem : MonoBehaviour {
 
         AssemblyPart movingPart = movingSocket.GetComponentInParent<AssemblyPart>();
         AssemblyPart targetPart = targetSocket.GetComponentInParent<AssemblyPart>();
+        if (requireRepairedToConnect && !allowUnrepaired && (!IsPartRepaired(movingPart) || !IsPartRepaired(targetPart)))
+            return false;
+
         AssemblyGroup movingGroup = GetGroup(movingPart);
         AssemblyGroup targetGroup = GetGroup(targetPart);
 
@@ -212,13 +280,14 @@ public sealed class AssemblySystem : MonoBehaviour {
             return false;
 
         Rigidbody oldBody = oldGroup.Body;
-        if (oldBody == null || oldBody.isKinematic) return false;
+        ZeroGravityObject oldZeroG = oldGroup.ZeroGravity;
+        bool oldMotionLocked = oldZeroG != null && oldZeroG.IsMotionLocked;
+        if (oldBody == null || (oldBody.isKinematic && !oldMotionLocked)) return false;
 
-        Vector3 oldAngular = oldBody.angularVelocity;
-        Vector3 oldLinearAtPoint = oldBody.GetPointVelocity(worldPoint);
+        Vector3 oldAngular = oldBody.isKinematic ? Vector3.zero : oldBody.angularVelocity;
+        Vector3 oldLinearAtPoint = oldBody.isKinematic ? Vector3.zero : oldBody.GetPointVelocity(worldPoint);
         float oldMass = oldBody.mass;
         Vector3 oldCom = oldBody.worldCenterOfMass;
-        ZeroGravityObject oldZeroG = oldGroup.ZeroGravity;
 
         connection.Deactivate();
         connections.Remove(connection);
@@ -250,25 +319,31 @@ public sealed class AssemblySystem : MonoBehaviour {
                 part.transform.SetParent(newRoot, true);
             }
 
+            bool componentLocked = AreAllPartsRepaired(component);
             Rigidbody newBody = newRoot.GetComponent<Rigidbody>();
             if (newBody == null) newBody = newRoot.gameObject.AddComponent<Rigidbody>();
             CopyBodySettings(oldBody, newBody);
             newBody.mass = Mathf.Max(0.01f, massPerPart * component.Count);
-            newBody.isKinematic = false;
+            newBody.isKinematic = componentLocked;
             newBody.useGravity = false;
-            newBody.ResetInertiaTensor();
 
             ZeroGravityObject newZeroG = newRoot.GetComponent<ZeroGravityObject>();
             if (newZeroG == null) newZeroG = newRoot.gameObject.AddComponent<ZeroGravityObject>();
             if (oldZeroG != null) newZeroG.CopyConfigurationFrom(oldZeroG);
+            newZeroG.SetMotionLocked(componentLocked);
             if (newRoot.GetComponent<AssemblyGroup>() == null)
                 newRoot.gameObject.AddComponent<AssemblyGroup>();
             if (addMissingHighlights && newRoot.GetComponent<ObjectHighlight>() == null)
                 newRoot.gameObject.AddComponent<ObjectHighlight>();
 
-            newBody.linearVelocity = oldBody.GetPointVelocity(newBody.worldCenterOfMass);
-            newBody.angularVelocity = oldAngular;
-            newBody.WakeUp();
+            if (!componentLocked) {
+                newBody.ResetInertiaTensor();
+                newBody.linearVelocity = oldBody.isKinematic
+                    ? Vector3.zero
+                    : oldBody.GetPointVelocity(newBody.worldCenterOfMass);
+                newBody.angularVelocity = oldAngular;
+                newBody.WakeUp();
+            }
         }
 
         // Move the parts belonging to the retained component back under its root.
@@ -278,18 +353,27 @@ public sealed class AssemblySystem : MonoBehaviour {
         }
 
         // The original Rigidbody remains on the retained root.
+        bool retainedLocked = AreAllPartsRepaired(retained);
         oldBody.mass = Mathf.Max(0.01f, massPerPart * retained.Count);
-        oldBody.ResetInertiaTensor();
-        oldBody.linearVelocity = oldLinearAtPoint;
-        oldBody.angularVelocity = oldAngular;
-        oldBody.WakeUp();
+        if (oldZeroG != null)
+            oldZeroG.SetMotionLocked(retainedLocked);
+        else
+            oldBody.isKinematic = retainedLocked;
+
+        if (!oldBody.isKinematic) {
+            oldBody.ResetInertiaTensor();
+            oldBody.linearVelocity = oldLinearAtPoint;
+            oldBody.angularVelocity = oldAngular;
+            oldBody.WakeUp();
+        }
 
         if (pullDirection.sqrMagnitude < 0.0001f)
             pullDirection = connection.A != null ? connection.A.transform.forward : transform.right;
         pullDirection.Normalize();
 
         Vector3 separationImpulse = pullDirection * Mathf.Max(0f, impulse);
-        oldBody.AddForceAtPosition(-separationImpulse, worldPoint, ForceMode.Impulse);
+        if (!oldBody.isKinematic)
+            oldBody.AddForceAtPosition(-separationImpulse, worldPoint, ForceMode.Impulse);
 
         AssemblyPart detachedRoot = null;
         foreach (HashSet<AssemblyPart> component in components) {
@@ -301,8 +385,15 @@ public sealed class AssemblySystem : MonoBehaviour {
 
         if (detachedRoot != null) {
             Rigidbody detachedBody = detachedRoot.GetComponent<Rigidbody>();
-            if (detachedBody != null)
-                detachedBody.AddForceAtPosition(separationImpulse, worldPoint, ForceMode.Impulse);
+            if (detachedBody != null) {
+                if (!detachedBody.isKinematic) {
+                    detachedBody.AddForceAtPosition(separationImpulse, worldPoint, ForceMode.Impulse);
+                }
+                else {
+                    detachedRoot.transform.position += pullDirection * 0.25f;
+                    detachedBody.position = detachedRoot.transform.position;
+                }
+            }
         }
 
         Physics.SyncTransforms();
@@ -334,8 +425,9 @@ public sealed class AssemblySystem : MonoBehaviour {
         // Preserve its motion. The moving group is under direct player control
         // during snapping, so its Rigidbody velocity is not a meaningful
         // physical velocity to average into the result.
-        Vector3 targetLinearVelocity = targetBody.linearVelocity;
-        Vector3 targetAngularVelocity = targetBody.angularVelocity;
+        bool targetWasKinematic = targetBody.isKinematic;
+        Vector3 targetLinearVelocity = targetWasKinematic ? Vector3.zero : targetBody.linearVelocity;
+        Vector3 targetAngularVelocity = targetWasKinematic ? Vector3.zero : targetBody.angularVelocity;
         float combinedMass = targetBody.mass + movingBody.mass;
 
         Transform movingRoot = moving.transform;
@@ -343,8 +435,10 @@ public sealed class AssemblySystem : MonoBehaviour {
         // Destroy(component) is deferred until the end of the frame. Disable
         // the redundant source physics immediately so two active Rigidbodies
         // cannot simulate as nested bodies during the remainder of this frame.
-        movingBody.linearVelocity = Vector3.zero;
-        movingBody.angularVelocity = Vector3.zero;
+        if (!movingBody.isKinematic) {
+            movingBody.linearVelocity = Vector3.zero;
+            movingBody.angularVelocity = Vector3.zero;
+        }
         movingBody.detectCollisions = false;
         movingBody.isKinematic = true;
 
@@ -367,13 +461,16 @@ public sealed class AssemblySystem : MonoBehaviour {
         Destroy(movingBody);
 
         targetBody.mass = Mathf.Max(0.01f, combinedMass);
-        targetBody.ResetInertiaTensor();
+        RefreshGroupMotionLock(target);
+        if (!targetBody.isKinematic) {
+            targetBody.ResetInertiaTensor();
 
-        // Do not inject an impulse or average the grabbed body's stale
-        // kinematic velocity. The receiving group's motion is authoritative.
-        targetBody.linearVelocity = targetLinearVelocity;
-        targetBody.angularVelocity = targetAngularVelocity;
-        targetBody.WakeUp();
+            // Do not inject an impulse or average the grabbed body's stale
+            // kinematic velocity. The receiving group's motion is authoritative.
+            targetBody.linearVelocity = targetLinearVelocity;
+            targetBody.angularVelocity = targetAngularVelocity;
+            targetBody.WakeUp();
+        }
 
         Physics.SyncTransforms();
 
@@ -485,6 +582,14 @@ public sealed class AssemblySystem : MonoBehaviour {
         foreach (AssemblySocket source in movingSockets) {
             if (source == null) continue;
 
+            AssemblyPart sourcePart = source.GetComponentInParent<AssemblyPart>();
+            if (requireRepairedToConnect && !IsPartRepaired(sourcePart)) {
+                if (logThisSearch)
+                    Debug.Log(
+                        $"[ASSEMBLY DIAG][SOURCE REJECTED] Socket='{source.name}' reason=UNREPAIRED");
+                continue;
+            }
+
             if (source.IsOccupied) {
                 if (logThisSearch)
                     Debug.Log(
@@ -494,6 +599,13 @@ public sealed class AssemblySystem : MonoBehaviour {
 
             foreach (AssemblyPart part in parts) {
                 if (part == null) continue;
+
+                if (requireRepairedToConnect && !IsPartRepaired(part)) {
+                    if (logThisSearch)
+                        Debug.Log(
+                            $"[ASSEMBLY DIAG][TARGET REJECTED] Part='{part.name}' reason=UNREPAIRED");
+                    continue;
+                }
 
                 AssemblyGroup otherGroup = GetGroup(part);
                 if (otherGroup == null || otherGroup == movingGroup) continue;

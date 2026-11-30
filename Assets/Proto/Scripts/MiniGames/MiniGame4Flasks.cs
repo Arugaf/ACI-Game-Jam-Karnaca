@@ -2,97 +2,145 @@ using System.Collections.Generic;
 using System.Text;
 using TMPro;
 using UnityEngine;
-using UnityEngine.UI;
+using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
 
 namespace Proto
 {
     /// <summary>
-    /// Puzzle 4: 3 flasks with colored liquids (levels 1..6).
-    /// Layer [Р] (RealityType.A): non-interactive hint showing encrypted color & level requirements per flask.
-    /// Layer [К] (RealityType.B): interactive canisters + flasks (LMB = +1 unit, RMB or "−" = -1 unit).
+    /// Puzzle 4: Diegetic 3D flasks with colored liquids (levels 1..6) mounted on Part_04_Flasks.
+    /// Layer [RU] (RealityType.A): non-interactive 3D hint board showing encrypted color & level per flask.
+    /// Layer [CN] (RealityType.B): interactive 3D canisters + flasks (LMB = +1 unit, RMB or "−" = -1 unit).
     /// </summary>
     public class MiniGame4Flasks : MiniGameBase
     {
-        private const float MaxFillHeight = 276f;
         private static readonly string[] CanisterColorIds = { "col_yellow", "col_blue", "col_green" };
 
+        [Header("3D Model References")]
+        [SerializeField] private Transform partRoot;
+        [SerializeField] private Transform focusFace;
+        [SerializeField] private AssemblySystem assemblySystem;
+        [SerializeField] private Camera mainCamera;
+        [SerializeField] private GameObject hintBoardRoot;
+        [SerializeField] private TextMeshPro[] hintFlaskLabels;
+        [SerializeField] private GameObject interactiveRackRoot;
+        [SerializeField] private Collider[] canisterColliders;
+        [SerializeField] private Renderer[] canisterOutlineRenderers;
+        [SerializeField] private Collider[] flaskColliders;
+        [SerializeField] private Transform[] flaskLiquidPivots;
+        [SerializeField] private Renderer[] flaskLiquidRenderers;
+        [SerializeField] private TextMeshPro[] flaskLevelLabels;
+        [SerializeField] private Collider[] drainButtonColliders;
+
+        [Header("UI")]
         [SerializeField] private TextMeshProUGUI instructionText;
-        [SerializeField] private GameObject hintPanelRoot;
-        [SerializeField] private TextMeshProUGUI[] hintFlaskLabels;
-        [SerializeField] private GameObject interactiveRoot;
-        [SerializeField] private Button[] canisterButtons;
-        [SerializeField] private Image[] canisterOutlines;
-        [SerializeField] private Image[] flaskFillBars;
-        [SerializeField] private TextMeshProUGUI[] flaskLevelTexts;
-        [SerializeField] private Button[] flaskDrainButtons;
 
         private readonly string[] flaskColorIds = new string[3];
         private readonly int[] flaskLevels = new int[3];
+        private readonly Dictionary<Collider, int> colliderToCanister = new Dictionary<Collider, int>(3);
+        private readonly Dictionary<Collider, int> colliderToFlask = new Dictionary<Collider, int>(3);
+        private readonly Dictionary<Collider, int> colliderToDrain = new Dictionary<Collider, int>(3);
+        private readonly RaycastHit[] raycastHits = new RaycastHit[16];
+
+        private MaterialPropertyBlock propBlock;
+        private AssemblyPart partAssemblyPart;
+        private AssemblyGroup activeGroup;
+        private Rigidbody activeFallbackBody;
+
+        private bool isActive;
         private string selectedColorId = "col_yellow";
         private RealityType currentReality = RealityType.A;
-        private bool buttonsWired;
 
         public override int PartIndex => 3;
         public override string DisplayTitle => "Part 4: Three Liquid Flasks (1–6)";
+        public override bool IsWorldSpaceModelPuzzle => true;
 
-        public void Configure(
-            TextMeshProUGUI instruction,
+        public void Configure3D(
+            Transform root,
+            Transform face,
+            AssemblySystem system,
+            Camera cam,
             GameObject hintRoot,
-            TextMeshProUGUI[] hintLabels,
-            GameObject interRoot,
-            Button[] canisters,
-            Image[] outlines,
-            Image[] fillBars,
-            TextMeshProUGUI[] levelTexts,
-            Button[] drainButtons)
+            TextMeshPro[] hintLabels,
+            GameObject rackRoot,
+            Collider[] canisters,
+            Renderer[] outlines,
+            Collider[] flasks,
+            Transform[] liquidPivots,
+            Renderer[] liquidRenderers,
+            TextMeshPro[] levelLabels,
+            Collider[] drainCols,
+            TextMeshProUGUI instruction)
         {
-            instructionText = instruction;
-            hintPanelRoot = hintRoot;
+            partRoot = root;
+            focusFace = face;
+            assemblySystem = system;
+            partAssemblyPart = root != null ? root.GetComponent<AssemblyPart>() : null;
+            mainCamera = cam;
+            hintBoardRoot = hintRoot;
             hintFlaskLabels = hintLabels;
-            interactiveRoot = interRoot;
-            canisterButtons = canisters;
-            canisterOutlines = outlines;
-            flaskFillBars = fillBars;
-            flaskLevelTexts = levelTexts;
-            flaskDrainButtons = drainButtons;
-            WireButtonsIfNeeded();
+            interactiveRackRoot = rackRoot;
+            canisterColliders = canisters;
+            canisterOutlineRenderers = outlines;
+            flaskColliders = flasks;
+            flaskLiquidPivots = liquidPivots;
+            flaskLiquidRenderers = liquidRenderers;
+            flaskLevelLabels = levelLabels;
+            drainButtonColliders = drainCols;
+            instructionText = instruction;
         }
 
         private void Awake()
         {
-            WireButtonsIfNeeded();
+            propBlock = new MaterialPropertyBlock();
+            MapColliders(canisterColliders, colliderToCanister);
+            MapColliders(flaskColliders, colliderToFlask);
+            MapColliders(drainButtonColliders, colliderToDrain);
+            SetAllCollidersEnabled(false);
+            if (hintBoardRoot != null)
+                hintBoardRoot.SetActive(false);
+            if (interactiveRackRoot != null)
+                interactiveRackRoot.SetActive(true);
         }
 
-        private void WireButtonsIfNeeded()
+        private static void MapColliders(Collider[] cols, Dictionary<Collider, int> map)
         {
-            if (buttonsWired)
+            map.Clear();
+            if (cols == null)
                 return;
 
-            buttonsWired = true;
-
-            if (canisterButtons != null)
+            for (int i = 0; i < cols.Length; i++)
             {
-                for (int i = 0; i < canisterButtons.Length && i < CanisterColorIds.Length; i++)
-                {
-                    if (canisterButtons[i] == null)
-                        continue;
-
-                    string capturedId = CanisterColorIds[i];
-                    canisterButtons[i].onClick.AddListener(() => SelectCanister(capturedId));
-                }
+                if (cols[i] != null)
+                    map[cols[i]] = i;
             }
+        }
 
-            if (flaskDrainButtons != null)
-            {
-                for (int i = 0; i < flaskDrainButtons.Length; i++)
-                {
-                    if (flaskDrainButtons[i] == null)
-                        continue;
+        private void SetAllCollidersEnabled(bool enabled)
+        {
+            SetCollidersEnabled(canisterColliders, enabled);
+            SetCollidersEnabled(flaskColliders, enabled);
+            SetCollidersEnabled(drainButtonColliders, enabled);
+        }
 
-                    int capturedIdx = i;
-                    flaskDrainButtons[i].onClick.AddListener(() => DrainFromFlask(capturedIdx));
-                }
-            }
+        public override void OnEnterMiniGame(ProtoPartMetadata part)
+        {
+            isActive = true;
+            SetAllCollidersEnabled(true);
+            EnterWorldModelFocus(
+                partRoot, focusFace, ref partAssemblyPart, ref assemblySystem,
+                mainCamera, 0.85f, out activeGroup, out activeFallbackBody);
+        }
+
+        public override void OnExitMiniGame()
+        {
+            isActive = false;
+            SetAllCollidersEnabled(false);
+            if (hintBoardRoot != null)
+                hintBoardRoot.SetActive(false);
+            if (interactiveRackRoot != null)
+                interactiveRackRoot.SetActive(true);
+            ExitWorldModelFocus(ref activeGroup, ref activeFallbackBody);
         }
 
         public override void ResetPuzzle()
@@ -110,6 +158,11 @@ namespace Proto
         public override void ApplyLayer(RealityType reality)
         {
             currentReality = reality;
+            RefreshVisuals();
+        }
+
+        public override void RefreshCipherHints()
+        {
             RefreshVisuals();
         }
 
@@ -132,6 +185,76 @@ namespace Proto
             }
 
             return sb.ToString();
+        }
+
+        private void Update()
+        {
+            if (!isActive || mainCamera == null || currentReality != RealityType.B)
+                return;
+
+            if (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject())
+                return;
+
+            Mouse mouse = Mouse.current;
+            if (mouse == null)
+                return;
+
+            bool lmb = mouse.leftButton.wasPressedThisFrame;
+            bool rmb = mouse.rightButton.wasPressedThisFrame;
+            if (!lmb && !rmb)
+                return;
+
+            Ray ray = mainCamera.ScreenPointToRay(mouse.position.ReadValue());
+            int hitCount = Physics.RaycastNonAlloc(ray, raycastHits, 10f);
+            if (hitCount <= 0)
+                return;
+
+            int bestKind = 0; // 1 = canister, 2 = flask, 3 = drain
+            int bestIndex = -1;
+            float bestDistance = float.MaxValue;
+
+            for (int i = 0; i < hitCount; i++)
+            {
+                Collider col = raycastHits[i].collider;
+                if (col == null || raycastHits[i].distance >= bestDistance)
+                    continue;
+
+                if (colliderToCanister.TryGetValue(col, out int canisterIdx))
+                {
+                    bestKind = 1;
+                    bestIndex = canisterIdx;
+                    bestDistance = raycastHits[i].distance;
+                }
+                else if (colliderToFlask.TryGetValue(col, out int flaskIdx))
+                {
+                    bestKind = 2;
+                    bestIndex = flaskIdx;
+                    bestDistance = raycastHits[i].distance;
+                }
+                else if (colliderToDrain.TryGetValue(col, out int drainIdx))
+                {
+                    bestKind = 3;
+                    bestIndex = drainIdx;
+                    bestDistance = raycastHits[i].distance;
+                }
+            }
+
+            if (bestIndex < 0)
+                return;
+
+            if (lmb)
+            {
+                if (bestKind == 1 && bestIndex < CanisterColorIds.Length)
+                    SelectCanister(CanisterColorIds[bestIndex]);
+                else if (bestKind == 2)
+                    PourIntoFlask(bestIndex);
+                else if (bestKind == 3)
+                    DrainFromFlask(bestIndex);
+            }
+            else if (rmb && bestKind == 2)
+            {
+                DrainFromFlask(bestIndex);
+            }
         }
 
         public void SelectCanister(string colorId)
@@ -205,19 +328,22 @@ namespace Proto
             if (miniGameConfig == null || cipherDatabase == null)
                 return;
 
+            if (propBlock == null)
+                propBlock = new MaterialPropertyBlock();
+
             bool isRussian = currentReality == RealityType.A;
 
-            if (hintPanelRoot != null)
-                hintPanelRoot.SetActive(isRussian);
+            if (hintBoardRoot != null)
+                hintBoardRoot.SetActive(isRussian);
 
-            if (interactiveRoot != null)
-                interactiveRoot.SetActive(!isRussian);
+            if (interactiveRackRoot != null)
+                interactiveRackRoot.SetActive(!isRussian);
 
             if (instructionText != null)
             {
                 instructionText.text = isRussian
-                    ? "Layer [RU] — HINT: decode the target color and level (1–6) for each flask, then switch to [CN]"
-                    : "Layer [CN] — INTERACTIVE: pick a canister; LMB on flask (+1), RMB or '−' (−1)";
+                    ? "Layer [RU] — HINT: decode the target color and level (1–6) on the 3D flasks board, then switch to [CN]"
+                    : "Layer [CN] — INTERACTIVE: pick a 3D canister; LMB on flask (+1), RMB or '−' (−1)";
             }
 
             if (isRussian)
@@ -234,44 +360,53 @@ namespace Proto
                         CipherEntry nEntry = cipherDatabase.GetById(targets[i].NumberId);
                         string cCipher = cEntry != null ? cEntry.ActiveCipherText : targets[i].ColorId;
                         string nCipher = nEntry != null ? nEntry.ActiveCipherText : targets[i].NumberId;
-                        hintFlaskLabels[i].text = $"Flask {i + 1}\n\nColor: {cCipher}\nLevel: {nCipher}";
+                        cCipher = FormatInlineCipherWithQuestionMark(cCipher, IsCipherDecoded(targets[i].ColorId), "#B84200");
+                        nCipher = FormatInlineCipherWithQuestionMark(nCipher, IsCipherDecoded(targets[i].NumberId), "#B84200");
+                        hintFlaskLabels[i].color = Color.black;
+                        hintFlaskLabels[i].text = $"{cCipher} = {nCipher}";
                     }
                 }
             }
             else
             {
-                if (canisterOutlines != null)
+                if (canisterOutlineRenderers != null)
                 {
-                    for (int i = 0; i < canisterOutlines.Length && i < CanisterColorIds.Length; i++)
+                    for (int i = 0; i < canisterOutlineRenderers.Length && i < CanisterColorIds.Length; i++)
                     {
-                        if (canisterOutlines[i] != null)
+                        if (canisterOutlineRenderers[i] != null)
                         {
                             bool selected = CanisterColorIds[i] == selectedColorId;
-                            canisterOutlines[i].color = selected
-                                ? Color.white
-                                : new Color(0.22f, 0.26f, 0.34f, 1f);
+                            SetRendererColor(
+                                canisterOutlineRenderers[i],
+                                propBlock,
+                                selected ? Color.white : new Color(0.22f, 0.26f, 0.34f, 1f));
                         }
                     }
                 }
 
                 for (int i = 0; i < 3; i++)
                 {
-                    if (flaskFillBars != null && i < flaskFillBars.Length && flaskFillBars[i] != null)
+                    if (flaskLiquidPivots != null && i < flaskLiquidPivots.Length && flaskLiquidPivots[i] != null)
                     {
-                        float ratio = flaskLevels[i] / 6f;
-                        RectTransform fillRt = flaskFillBars[i].rectTransform;
-                        Vector2 sd = fillRt.sizeDelta;
-                        sd.y = MaxFillHeight * ratio;
-                        fillRt.sizeDelta = sd;
+                        bool hasLiquid = flaskLevels[i] > 0;
+                        flaskLiquidPivots[i].gameObject.SetActive(hasLiquid);
+                        if (hasLiquid)
+                            flaskLiquidPivots[i].localScale = new Vector3(1f, flaskLevels[i] / 6f, 1f);
+                    }
 
+                    if (flaskLiquidRenderers != null && i < flaskLiquidRenderers.Length && flaskLiquidRenderers[i] != null)
+                    {
                         CipherEntry cEntry = !string.IsNullOrEmpty(flaskColorIds[i])
                             ? cipherDatabase.GetById(flaskColorIds[i])
                             : null;
-                        flaskFillBars[i].color = cEntry != null ? cEntry.SwatchColor : Color.clear;
+                        SetRendererColor(flaskLiquidRenderers[i], propBlock, cEntry != null ? cEntry.SwatchColor : Color.clear);
                     }
 
-                    if (flaskLevelTexts != null && i < flaskLevelTexts.Length && flaskLevelTexts[i] != null)
-                        flaskLevelTexts[i].text = $"{flaskLevels[i]} / 6";
+                    if (flaskLevelLabels != null && i < flaskLevelLabels.Length && flaskLevelLabels[i] != null)
+                    {
+                        flaskLevelLabels[i].color = Color.black;
+                        flaskLevelLabels[i].text = $"{flaskLevels[i]} / 6";
+                    }
                 }
             }
         }

@@ -76,6 +76,8 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
     private float pullPlaneDepth;
     private Vector3 requestedPosition;
     private Quaternion requestedRotation;
+    private Vector3 rotationPivotWorld;
+    private Vector3 rotationRootOffsetFromPivotInLocal;
     private bool hasRequestedPose;
     private Vector3 trackedLinearVelocity;
     private Vector3 trackedAngularVelocity;
@@ -84,6 +86,7 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
     private bool hasLastTrackedPose;
     private bool didSnapThisHold;
     private AssemblyGroup hoveredGroup;
+    private AssemblyPart hoveredPart;
 
     [Header("Double click")] [SerializeField, Min(0.05f)]
     private float doubleClickInterval = 0.3f;
@@ -123,6 +126,14 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
 
     public event Action<AssemblyPart> PartSelected;
     public event Action<AssemblyPart> PartCentered;
+    public event Action<AssemblyGroup> GroupRelocated;
+
+    public AssemblySystem AssemblySystem => assemblySystem;
+
+    public bool IsHoldingObject =>
+        isActiveAndEnabled &&
+        selectedGroup != null &&
+        (dragging || rotating || pulling || centering || didSnapThisHold || disconnectionPending);
 
     private struct DisplacementPlan {
         public AssemblyGroup Group;
@@ -451,6 +462,7 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
             if (lastCenteredGroup == group)
                 lastCenteredGroup = null;
             PushGroupAway(group);
+            GroupRelocated?.Invoke(group);
             return;
         }
 
@@ -481,6 +493,7 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
         centeringIsRelocation = true;
         centering = true;
         hasRequestedPose = false;
+        GroupRelocated?.Invoke(group);
     }
 
     private bool TryFindRelocationPosition(
@@ -769,6 +782,9 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
 
     private void PushGroupAway(AssemblyGroup group) {
         if (group == null || group.Body == null || playerCamera == null)
+            return;
+
+        if (group.ZeroGravity != null && group.ZeroGravity.IsMotionLocked)
             return;
 
         Transform camT = playerCamera.transform;
@@ -1060,10 +1076,10 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
         // The selected group was kinematic while held. Return it to dynamic
         // mode before the graph split so the system can calculate point
         // velocities and apply the separation impulses.
-        if (selectedGroup != null && selectedGroup.Body != null)
-            selectedGroup.Body.isKinematic = false;
         if (selectedGroup != null && selectedGroup.ZeroGravity != null)
             selectedGroup.ZeroGravity.SetGrabbed(false);
+        else if (selectedGroup != null && selectedGroup.Body != null)
+            selectedGroup.Body.isKinematic = false;
 
         if (edge != null && assemblySystem != null)
             assemblySystem.TryBreakConnection(
@@ -1153,12 +1169,16 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
             PartSelected?.Invoke(selectedPart);
         GrabSelected();
         Vector2 pointer = Pointer(mouse);
-        Vector3 objectScreenPosition =
-            playerCamera.WorldToScreenPoint(selectedGroup.transform.position);
-        screenOffset = (Vector2)objectScreenPosition - pointer;
+        rotationPivotWorld = GetGroupRotationPivot(selectedGroup);
+        rotationRootOffsetFromPivotInLocal =
+            Quaternion.Inverse(selectedGroup.transform.rotation) *
+            (selectedGroup.transform.position - rotationPivotWorld);
+        Vector3 pivotScreenPosition =
+            playerCamera.WorldToScreenPoint(rotationPivotWorld);
+        screenOffset = (Vector2)pivotScreenPosition - pointer;
         dragDistance = Mathf.Clamp(
             Vector3.Dot(
-                selectedGroup.transform.position - playerCamera.transform.position,
+                rotationPivotWorld - playerCamera.transform.position,
                 playerCamera.transform.forward),
             minDistance, maxDistance);
         requestedRotation = selectedGroup.transform.rotation;
@@ -1173,7 +1193,8 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
         Transform cam = playerCamera.transform;
         Quaternion yaw = Quaternion.AngleAxis(delta.x * rotationSensitivity, cam.up);
         Quaternion pitch = Quaternion.AngleAxis(-delta.y * rotationSensitivity, cam.right);
-        requestedRotation = yaw * pitch * requestedRotation;
+        Quaternion deltaRot = yaw * pitch;
+        requestedRotation = Quaternion.Normalize(deltaRot * requestedRotation);
 
         // RMB keeps controlling rotation, while the wheel changes the
         // selected group's depth without changing its screen-space anchor.
@@ -1182,9 +1203,62 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
             dragDistance = Mathf.Clamp(
                 dragDistance - Mathf.Sign(scroll.y) * scrollSensitivity,
                 minDistance, maxDistance);
-            requestedPosition = GetPointerPositionAtDepth(
+            rotationPivotWorld = GetPointerPositionAtDepth(
                 Pointer(mouse) + screenOffset, dragDistance);
         }
+
+        if (!dragging) {
+            requestedPosition =
+                rotationPivotWorld + requestedRotation * rotationRootOffsetFromPivotInLocal;
+        }
+        else {
+            rotationPivotWorld =
+                requestedPosition - requestedRotation * rotationRootOffsetFromPivotInLocal;
+        }
+    }
+
+    private static Vector3 GetGroupRotationPivot(AssemblyGroup group) {
+        if (group == null)
+            return Vector3.zero;
+
+        bool hasBounds = false;
+        Bounds bounds = default;
+
+        Renderer[] renderers = group.GetComponentsInChildren<Renderer>(false);
+        for (int i = 0; i < renderers.Length; i++) {
+            Renderer r = renderers[i];
+            if (r == null || !r.enabled ||
+                r is ParticleSystemRenderer || r is TrailRenderer || r is LineRenderer)
+                continue;
+
+            if (!hasBounds) {
+                bounds = r.bounds;
+                hasBounds = true;
+            }
+            else {
+                bounds.Encapsulate(r.bounds);
+            }
+        }
+
+        if (hasBounds)
+            return bounds.center;
+
+        Collider[] colliders = group.GetComponentsInChildren<Collider>(false);
+        for (int i = 0; i < colliders.Length; i++) {
+            Collider c = colliders[i];
+            if (c == null || !c.enabled)
+                continue;
+
+            if (!hasBounds) {
+                bounds = c.bounds;
+                hasBounds = true;
+            }
+            else {
+                bounds.Encapsulate(c.bounds);
+            }
+        }
+
+        return hasBounds ? bounds.center : group.transform.position;
     }
 
     private void GrabSelected() {
@@ -1258,22 +1332,59 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
     }
 
     private void UpdateHoverHighlight(Mouse mouse, bool alt, bool ctrl) {
-        if (IsPointerOverUI()) {
+        if (pulling && selectedPart != null) {
             SetHoveredGroup(null);
+            SetHoveredPart(selectedPart);
+            return;
+        }
+
+        if (IsPointerOverUI()) {
+            ClearHoverHighlight();
             return;
         }
 
         if (mouse.leftButton.isPressed || mouse.rightButton.isPressed) {
-            SetHoveredGroup(null);
+            ClearHoverHighlight();
             return;
         }
 
         if (!TryGetHit(mouse, out RaycastHit hit)) {
-            SetHoveredGroup(null);
+            ClearHoverHighlight();
             return;
         }
 
+        if (ctrl) {
+            SetHoveredGroup(null);
+            AssemblyPart hitPart = hit.collider.GetComponentInParent<AssemblyPart>();
+            SetHoveredPart(hitPart != null && FindConnectionAtPart(hitPart) != null ? hitPart : null);
+            return;
+        }
+
+        SetHoveredPart(null);
         SetHoveredGroup(assemblySystem.GetGroupFromCollider(hit.collider));
+    }
+
+    private void ClearHoverHighlight() {
+        SetHoveredPart(null);
+        SetHoveredGroup(null);
+    }
+
+    private void SetHoveredPart(AssemblyPart part) {
+        if (hoveredPart == part)
+            return;
+
+        SetPartHighlighted(hoveredPart, false);
+        hoveredPart = part;
+        SetPartHighlighted(hoveredPart, true);
+    }
+
+    private static void SetPartHighlighted(AssemblyPart part, bool highlighted) {
+        if (part == null)
+            return;
+
+        ObjectHighlight highlight = part.GetComponent<ObjectHighlight>();
+        if (highlight != null)
+            highlight.SetHighlighted(highlighted);
     }
 
     private void SetHoveredGroup(AssemblyGroup group) {
@@ -1316,14 +1427,14 @@ public sealed class AssemblyInteractionController : MonoBehaviour {
     }
 
     private void OnDisable() {
-        SetHoveredGroup(null);
+        ClearHoverHighlight();
         if (cursorController != null)
             cursorController.SetLeftInteraction(false);
         centering = false;
         centeringIsRelocation = false;
         lastCenteredGroup = null;
         InvalidateLastClick();
-        dragging = rotating = pulling = false;
+        dragging = rotating = pulling = didSnapThisHold = false;
         StopDisconnectionAttemptAudio();
         StopPullVibration();
         if (disconnectionPending) {

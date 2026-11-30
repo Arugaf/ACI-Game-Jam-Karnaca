@@ -15,6 +15,7 @@ namespace Proto
         [SerializeField] private RealityManager realityManager;
         [SerializeField] private ProtoInputRouter inputRouter;
         [SerializeField] private DictionaryBoardController dictionaryBoard;
+        [SerializeField] private ProtoUiThemeController themeController;
 
         [Header("UI Elements")]
         [SerializeField] private GameObject overlayRoot;
@@ -23,9 +24,6 @@ namespace Proto
         [SerializeField] private TextMeshProUGUI titleText;
         [SerializeField] private TextMeshProUGUI layerBadgeText;
         [SerializeField] private Image layerBadgeBg;
-        [SerializeField] private Button switchLayerButton;
-        [SerializeField] private TextMeshProUGUI switchLayerLabel;
-        [SerializeField] private Image switchLayerImage;
         [SerializeField] private Button explainButton;
         [SerializeField] private Button openDictionaryButton;
         [SerializeField] private Button exitButton;
@@ -34,16 +32,22 @@ namespace Proto
         [SerializeField] private MiniGameBase[] miniGames;
 
         [Header("Colors")]
-        [SerializeField] private Color russianBadgeColor = new Color(0.14f, 0.36f, 0.68f, 1f);
-        [SerializeField] private Color chineseBadgeColor = new Color(0.72f, 0.20f, 0.16f, 1f);
-        [SerializeField] private Color uiBackdropColor = new Color(0.02f, 0.04f, 0.08f, 0.78f);
-        [SerializeField] private Color uiWindowColor = new Color(0.07f, 0.10f, 0.16f, 0.98f);
+        [SerializeField] private Color russianBadgeColor = new Color(0.075f, 0.247f, 0.208f, 1f);
+        [SerializeField] private Color chineseBadgeColor = new Color(0.329f, 0.145f, 0.071f, 1f);
+        [SerializeField] private Color uiBackdropColor = new Color(0.01f, 0.03f, 0.03f, 0.80f);
+        [SerializeField] private Color uiWindowColor = new Color(0.024f, 0.078f, 0.071f, 0.96f);
+
+        public void SetThemeController(ProtoUiThemeController theme)
+        {
+            themeController = theme;
+        }
 
         private ProtoPartMetadata activePart;
         private MiniGameBase activeMiniGame;
         private bool explainVisible;
 
         public event Action<ProtoPartMetadata> PartRepaired;
+        public event Action<ProtoPartMetadata> MiniGameOpened;
         public bool IsOpen => overlayRoot != null && overlayRoot.activeSelf;
 
         public void Configure(
@@ -56,9 +60,6 @@ namespace Proto
             TextMeshProUGUI title,
             TextMeshProUGUI badge,
             Image badgeBg,
-            Button switchBtn,
-            TextMeshProUGUI switchLbl,
-            Image switchImg,
             Button explainBtn,
             Button dictBtn,
             Button exitBtn,
@@ -75,9 +76,6 @@ namespace Proto
             titleText = title;
             layerBadgeText = badge;
             layerBadgeBg = badgeBg;
-            switchLayerButton = switchBtn;
-            switchLayerLabel = switchLbl;
-            switchLayerImage = switchImg;
             explainButton = explainBtn;
             openDictionaryButton = dictBtn;
             exitButton = exitBtn;
@@ -112,9 +110,6 @@ namespace Proto
                 HandleRealityChanged(realityManager.CurrentReality);
             }
 
-            if (switchLayerButton != null)
-                switchLayerButton.onClick.AddListener(HandleSwitchLayerClick);
-
             if (explainButton != null)
                 explainButton.onClick.AddListener(HandleExplainClick);
 
@@ -123,15 +118,15 @@ namespace Proto
 
             if (exitButton != null)
                 exitButton.onClick.AddListener(CloseAndReset);
+
+            if (dictionaryBoard != null)
+                dictionaryBoard.BoardChanged += HandleDictionaryBoardChanged;
         }
 
         private void OnDisable()
         {
             if (realityManager != null)
                 realityManager.RealityChanged -= HandleRealityChanged;
-
-            if (switchLayerButton != null)
-                switchLayerButton.onClick.RemoveListener(HandleSwitchLayerClick);
 
             if (explainButton != null)
                 explainButton.onClick.RemoveListener(HandleExplainClick);
@@ -141,6 +136,9 @@ namespace Proto
 
             if (exitButton != null)
                 exitButton.onClick.RemoveListener(CloseAndReset);
+
+            if (dictionaryBoard != null)
+                dictionaryBoard.BoardChanged -= HandleDictionaryBoardChanged;
 
             UnbindActiveMiniGame();
         }
@@ -188,7 +186,11 @@ namespace Proto
 
             if (windowBgImage != null)
             {
-                windowBgImage.color = is3D ? new Color(0f, 0f, 0f, 0f) : uiWindowColor;
+                Color resolvedWindowCol = uiWindowColor;
+                if (themeController != null && themeController.CurrentPalette != null)
+                    resolvedWindowCol = themeController.CurrentPalette.windowFill;
+
+                windowBgImage.color = is3D ? new Color(0f, 0f, 0f, 0f) : resolvedWindowCol;
                 windowBgImage.raycastTarget = !is3D;
             }
 
@@ -201,12 +203,14 @@ namespace Proto
             if (inputRouter != null)
                 inputRouter.SetMode(ProtoControlMode.MiniGame);
 
+            activeMiniGame.SetDictionaryBoard(dictionaryBoard);
             activeMiniGame.OnEnterMiniGame(part);
             activeMiniGame.ResetPuzzle();
 
             if (realityManager != null)
                 HandleRealityChanged(realityManager.CurrentReality);
 
+            MiniGameOpened?.Invoke(part);
             return true;
         }
 
@@ -275,14 +279,15 @@ namespace Proto
             activeMiniGame.SetDebugExplainVisible(explainVisible);
         }
 
-        private void HandleSwitchLayerClick()
-        {
-            realityManager?.ToggleReality();
-        }
-
         private void HandleOpenDictionaryClick()
         {
             dictionaryBoard?.Open();
+        }
+
+        private void HandleDictionaryBoardChanged()
+        {
+            if (IsOpen && activeMiniGame != null)
+                activeMiniGame.RefreshCipherHints();
         }
 
         private void HandleRealityChanged(RealityType reality)
@@ -290,16 +295,21 @@ namespace Proto
             bool isRu = reality == RealityType.A;
 
             if (layerBadgeText != null)
-                layerBadgeText.text = isRu ? "Layer: [RU]" : "Layer: [CN]";
+                layerBadgeText.text = isRu ? "LAYER: [RU]" : "LAYER: [CN]";
 
             if (layerBadgeBg != null)
-                layerBadgeBg.color = isRu ? russianBadgeColor : chineseBadgeColor;
+            {
+                if (themeController != null && themeController.Config != null)
+                    layerBadgeBg.color = themeController.Config.GetPalette(reality).badgeFill;
+                else
+                    layerBadgeBg.color = isRu ? russianBadgeColor : chineseBadgeColor;
+            }
 
-            if (switchLayerLabel != null)
-                switchLayerLabel.text = isRu ? "Switch to [CN]" : "Switch to [RU]";
-
-            if (switchLayerImage != null)
-                switchLayerImage.color = isRu ? chineseBadgeColor : russianBadgeColor;
+            if (windowBgImage != null && IsOpen && activeMiniGame != null && !activeMiniGame.IsWorldSpaceModelPuzzle)
+            {
+                if (themeController != null && themeController.Config != null)
+                    windowBgImage.color = themeController.Config.GetPalette(reality).windowFill;
+            }
 
             if (IsOpen && activeMiniGame != null)
                 activeMiniGame.ApplyLayer(reality);

@@ -1,0 +1,91 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: fa5eaa9e50c5b7345b604fa3912b855c, type: 3}
+  m_Name: ProtoUiThemeConfig
+  m_EditorClassIdentifier: Assembly-CSharp::Proto.ProtoUiThemeConfig
+  russianPalette:
+    windowFill: {r: 0.024, g: 0.078, b: 0.071, a: 0.95}
+    panelFill: {r: 0.039, g: 0.122, b: 0.11, a: 0.92}
+    panelFrame: {r: 0.22, g: 0.949, b: 0.651, a: 1}
+    buttonFill: {r: 0.055, g: 0.169, b: 0.149, a: 0.95}
+    buttonFrame: {r: 0.22, g: 0.949, b: 0.651, a: 1}
+    buttonHighlight: {r: 0.122, g: 0.659, b: 0.541, a: 1}
+    tabActiveFill: {r: 0.082, g: 0.278, b: 0.239, a: 1}
+    tabInactiveFill: {r: 0.031, g: 0.098, b: 0.086, a: 0.92}
+    tabFrame: {r: 0.22, g: 0.949, b: 0.651, a: 1}
+    slotFill: {r: 0.016, g: 0.055, b: 0.047, a: 1}
+    slotFrame: {r: 0.122, g: 0.659, b: 0.541, a: 1}
+    tileFill: {r: 0.063, g: 0.169, b: 0.149, a: 1}
+    tileFrame: {r: 0.22, g: 0.949, b: 0.651, a: 1}
+    accentBar: {r: 0.22, g: 0.949, b: 0.651, a: 1}
+    divider: {r: 0.122, g: 0.659, b: 0.541, a: 0.85}
+    textPrimary: {r: 0.784, g: 1, b: 0.91, a: 1}
+    textSecondary: {r: 0.404, g: 0.722, b: 0.62, a: 1}
+    textAccent: {r: 0.22, g: 0.949, b: 0.651, a: 1}
+    dangerFill: {r: 0.212, g: 0.075, b: 0.09, a: 0.95}
+    dangerFrame: {r: 1, g: 0.369, b: 0.424, a: 1}
+    badgeFill: {r: 0.075, g: 0.247, b: 0.208, a: 1}
+    crtTint: {r: 0.22, g: 0.949, b: 0.651, a: 0.39215687}
+    ledLit: {r: 0.22, g: 0.949, b: 0.651, a: 1}
+    ledDim: {r: 0.078, g: 0.2, b: 0.173, a: 1}
+    compassTint: {r: 0.22, g: 0.949, b: 0.651, a: 1}
+  chinesePalette:
+    windowFill: {r: 0.09, g: 0.043, b: 0.024, a: 0.95}
+    panelFill: {r: 0.141, g: 0.071, b: 0.039, a: 0.92}
+    panelFrame: {r: 1, g: 0.702, b: 0.22, a: 1}
+    buttonFill: {r: 0.2, g: 0.098, b: 0.051, a: 0.95}
+    buttonFrame: {r: 1, g: 0.702, b: 0.22, a: 1}
+    buttonHighlight: {r: 0.878, g: 0.353, b: 0.169, a: 1}
+    tabActiveFill: {r: 0.329, g: 0.157, b: 0.071, a: 1}
+    tabInactiveFill: {r: 0.11, g: 0.055, b: 0.031, a: 0.92}
+    tabFrame: {r: 1, g: 0.702, b: 0.22, a: 1}
+    slotFill: {r: 0.071, g: 0.031, b: 0.016, a: 1}
+    slotFrame: {r: 0.878, g: 0.353, b: 0.169, a: 1}
+    tileFill: {r: 0.188, g: 0.102, b: 0.055, a: 1}
+    tileFrame: {r: 1, g: 0.702, b: 0.22, a: 1}
+    accentBar: {r: 1, g: 0.702, b: 0.22, a: 1}
+    divider: {r: 0.878, g: 0.353, b: 0.169, a: 0.85}
+    textPrimary: {r: 1, g: 0.941, b: 0.8, a: 1}
+    textSecondary: {r: 0.788, g: 0.541, b: 0.333, a: 1}
+    textAccent: {r: 1, g: 0.702, b: 0.22, a: 1}
+    dangerFill: {r: 0.239, g: 0.071, b: 0.063, a: 0.95}
+    dangerFrame: {r: 1, g: 0.329, b: 0.259, a: 1}
+    badgeFill: {r: 0.329, g: 0.145, b: 0.071, a: 1}
+    crtTint: {r: 1, g: 0.702, b: 0.22, a: 0.39215687}
+    ledLit: {r: 1, g: 0.702, b: 0.22, a: 1}
+    ledDim: {r: 0.239, g: 0.118, b: 0.067, a: 1}
+    compassTint: {r: 1, g: 0.702, b: 0.22, a: 1}
+  panelFill: {fileID: 21300000, guid: 21f23e023a6636444ae1efedaae9bd6c, type: 3}
+  panelFrameRu: {fileID: 21300000, guid: 184ca64578bb6fd448714e3f1a3821ac, type: 3}
+  panelFrameCn: {fileID: 21300000, guid: b3e51de4d1e6f304f95114d97dc5aaf3, type: 3}
+  buttonFill: {fileID: 21300000, guid: 17d4b8ac1975c944b98f155491db888a, type: 3}
+  buttonFrameRu: {fileID: 21300000, guid: 2611624957d3da44c81c23a9438373ad, type: 3}
+  buttonFrameCn: {fileID: 21300000, guid: 09590136335758248a924d5a490d7bdd, type: 3}
+  tabFill: {fileID: 21300000, guid: 80ae6b673de2d1c419c263027aa7b28a, type: 3}
+  tabFrame: {fileID: 21300000, guid: 949e8464fd048a24da2ebfe92be07a99, type: 3}
+  slotFrame: {fileID: 21300000, guid: f5383a6f0560d66489d6121f6c113926, type: 3}
+  tilePlate: {fileID: 21300000, guid: 36884a62c14d4e445ae9f1fc64d23eb2, type: 3}
+  divider: {fileID: 21300000, guid: b59a06939f1d5a9448e2ff2d7c93e58b, type: 3}
+  compassDial: {fileID: 21300000, guid: 5a01e17e672a6f3458d7186b61343c1e, type: 3}
+  cableSegment: {fileID: 21300000, guid: c928679900062f24b81cde837ee43ac1, type: 3}
+  cableTerminal: {fileID: 21300000, guid: 6b803cf469bf6ff438d32e19e3db5b38, type: 3}
+  ledLit: {fileID: 21300000, guid: a808d144b45e78147983d3275711d867, type: 3}
+  ledDim: {fileID: 21300000, guid: a6c9850e37b8f614ea4c7c6522184039, type: 3}
+  colorSwatch: {fileID: 21300000, guid: e5c35788bdc3d3b48a95225b89145105, type: 3}
+  signalBars: {fileID: 21300000, guid: aad4e4a9c13df40449f00d5a3debd7a9, type: 3}
+  terminalCrtMaterial: {fileID: 2100000, guid: 094f0390b70d4a34c875124118835ca1, type: 2}
+  dictionaryOpenGlitchDuration: 0.26
+  dictionaryOpenGlitchIntensity: 0.9
+  tabGlitchDuration: 0.24
+  tabGlitchIntensity: 0.95
+  layerGlitchDuration: 0.3
+  layerGlitchIntensity: 0.8
