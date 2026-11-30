@@ -38,12 +38,14 @@ namespace Proto
 
         private static readonly ControlTip[] ControlTips =
         {
-            new ControlTip { Title = "CONTROLS (1/6) // GRAB & MOVE", Body = "Hold <b>LMB</b> on any part and drag to move it in zero gravity." },
-            new ControlTip { Title = "CONTROLS (2/6) // CAMERA & ROTATE", Body = "Hold <b>RMB</b> and drag to look around, or rotate the part you are holding." },
-            new ControlTip { Title = "CONTROLS (3/6) // REALITY LAYERS", Body = "Press <b>Tab</b> (or click the bottom corner buttons) to switch between <b>[RU]</b> and <b>[CN]</b>." },
-            new ControlTip { Title = "CONTROLS (4/6) // DETACH PARTS", Body = "Hold <b>Ctrl + LMB</b> on a connected part and pull to detach it." },
-            new ControlTip { Title = "CONTROLS (5/6) // INSPECT & REPAIR", Body = "Double-click (<b>2× LMB</b>) a detached part to center it and open <b>REPAIR</b>." },
-            new ControlTip { Title = "CONTROLS (6/6) // REASSEMBLE", Body = "Hold <b>Alt + LMB</b> while dragging a part near a socket to snap it back." }
+            new ControlTip { Title = "CONTROLS (1/8) // GRAB & MOVE", Body = "Hold <b>LMB</b> on any part and drag to move it in zero gravity." },
+            new ControlTip { Title = "CONTROLS (2/8) // CAMERA", Body = "Hold <b>Mouse Wheel</b> and drag to look around." },
+            new ControlTip { Title = "CONTROLS (3/8) // ROTATE", Body = "Hold <b>RMB</b> and drag to rotate the part you are holding." },
+            new ControlTip { Title = "CONTROLS (4/8) // DEPTH CONTROL", Body = "Hold <b>LMB</b> or <b>RMB</b> and rotate the <b>Mouse Wheel</b> to move the part closer or further away." },
+            new ControlTip { Title = "CONTROLS (5/8) // REALITY LAYERS", Body = "Press <b>Tab</b> (or click the bottom corner buttons) to switch between <b>[RU]</b> and <b>[CN]</b>." },
+            new ControlTip { Title = "CONTROLS (6/8) // DETACH PARTS", Body = "Hold <b>Ctrl + LMB</b> on a connected part and pull to detach it." },
+            new ControlTip { Title = "CONTROLS (7/8) // INSPECT & REPAIR", Body = "Double-click (<b>2× LMB</b>) a detached part to center it and open <b>REPAIR</b>." },
+            new ControlTip { Title = "CONTROLS (8/8) // REASSEMBLE", Body = "Hold <b>Alt + LMB</b> while dragging a part near a socket to snap it back." }
         };
 
         private static readonly string[] TabNames = { "DICTIONARY", "COMPASS", "WIRING", "INDICATORS" };

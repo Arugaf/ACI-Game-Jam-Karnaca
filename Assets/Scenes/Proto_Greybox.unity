@@ -29799,25 +29799,25 @@ MonoBehaviour:
   cursorController: {fileID: 1267511115}
   minDistance: 1.8
   maxDistance: 50
-  scrollSensitivity: 0.2
-  rotationSensitivity: 0.2
+  scrollSensitivity: 0.15
+  rotationSensitivity: 0.15
   enableReleaseInertia: 1
   linearInertiaMultiplier: 0.85
   angularInertiaMultiplier: 0.65
   maxReleaseLinearSpeed: 5.5
   maxReleaseAngularSpeed: 3.5
   separationThreshold: 1
-  separationImpulse: 10
+  separationImpulse: 3
   disconnectionDelay: 0.05
   maxPullVibrationPosition: 0.015
-  maxPullVibrationAngle: 10
+  maxPullVibrationAngle: 5
   pullVibrationFrequency: 24
   connectionSuccessAudio: {fileID: 2066247565}
   connectionFailureAudio: {fileID: 487027124}
   disconnectionSuccessAudio: {fileID: 720130519}
   disconnectionAttemptLoopAudio: {fileID: 203418936}
   doubleClickInterval: 0.3
-  centerMoveDuration: 0.12
+  centerMoveDuration: 0.5
   clickMovementThreshold: 10
   doubleClickRelocationDepth: 2.15
   useImpulseRelocation: 1
